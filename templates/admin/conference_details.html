@@ -351,6 +351,12 @@
                     </button>
                 </li>
                 <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="published-papers-tab" data-bs-toggle="tab" data-bs-target="#published-papers" type="button" role="tab">
+                        <i class="fas fa-book-reader me-1"></i>
+                        Published Papers ({{ published_papers|length if published_papers else 0 }})
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
                     <button class="nav-link" id="gallery-tab" data-bs-toggle="tab" data-bs-target="#gallery" type="button" role="tab">
                         <i class="fas fa-images me-1"></i>
                         Gallery
@@ -464,6 +470,107 @@
                             View All Submissions
                         </a>
                     </div>
+                </div>
+
+                <!-- Published Papers (DOI) Tab -->
+                <div class="tab-pane fade" id="published-papers" role="tabpanel">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                        <div>
+                            <h6 class="mb-0">Published Papers with DOI Numbers</h6>
+                            <small class="text-muted">Visible to users on this conference page and /publications (URL / DOI only — no public PDF download)</small>
+                        </div>
+                        <a href="{{ url_for('admin_published_papers_create', conference_id=conference_id, return_to='conference') }}" class="btn btn-sm btn-primary">
+                            <i class="fas fa-plus me-1"></i> Add Published Paper
+                        </a>
+                    </div>
+
+                    {% if published_papers %}
+                    <div class="table-responsive mb-4">
+                        <table class="table table-hover align-middle">
+                            <thead>
+                                <tr>
+                                    <th>Title &amp; Authors</th>
+                                    <th>DOI</th>
+                                    <th>URL / Admin PDF</th>
+                                    <th class="text-end">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for p in published_papers %}
+                                <tr>
+                                    <td style="max-width: 340px;">
+                                        <div class="fw-semibold">{{ p.title }}</div>
+                                        <div class="small text-muted">{{ p.authors_display }}</div>
+                                        {% if p.pages or p.research_area %}
+                                        <div class="mt-1 d-flex flex-wrap gap-1">
+                                            {% if p.research_area %}<span class="badge bg-light text-dark border">{{ p.research_area }}</span>{% endif %}
+                                            {% if p.pages %}<span class="badge bg-light text-secondary border">pp. {{ p.pages }}</span>{% endif %}
+                                        </div>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        <a href="{{ p.doi_url }}" target="_blank" rel="noopener noreferrer" class="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle text-decoration-none font-monospace">
+                                            {{ p.doi }}
+                                        </a>
+                                    </td>
+                                    <td>
+                                        <a href="{{ p.paper_url }}" target="_blank" rel="noopener noreferrer" class="small text-decoration-none d-block text-truncate" style="max-width: 220px;" title="{{ p.paper_url }}">
+                                            <i class="fas fa-external-link-alt me-1"></i>{{ p.paper_url }}
+                                        </a>
+                                        {% if p.has_admin_pdf %}
+                                        <a href="{{ url_for('admin_published_paper_pdf', conference_id=conference_id, paper_id=p.id) }}" target="_blank" class="badge bg-danger bg-opacity-10 text-danger border border-danger-subtle text-decoration-none mt-1">
+                                            <i class="fas fa-file-pdf me-1"></i>Admin PDF
+                                        </a>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-end text-nowrap">
+                                        <a href="{{ url_for('admin_published_papers_edit', conference_id=conference_id, paper_id=p.id, return_to='conference') }}" class="btn btn-sm btn-outline-primary">
+                                            <i class="fas fa-edit"></i> Edit
+                                        </a>
+                                        <form method="POST" action="{{ url_for('admin_published_papers_delete', conference_id=conference_id, paper_id=p.id) }}" class="d-inline" onsubmit="return confirm('Delete this published paper?');">
+                                            <input type="hidden" name="return_to" value="conference">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger">
+                                                <i class="fas fa-trash"></i>
+                                            </button>
+                                        </form>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="text-center py-4 border rounded bg-light mb-4">
+                        <i class="fas fa-book-reader fa-2x text-muted mb-2"></i>
+                        <h6 class="mb-1">No Published Papers Yet</h6>
+                        <p class="text-muted small mb-3">Add papers manually or publish from accepted submissions below.</p>
+                        <a href="{{ url_for('admin_published_papers_create', conference_id=conference_id, return_to='conference') }}" class="btn btn-sm btn-primary">
+                            <i class="fas fa-plus me-1"></i> Add First Published Paper
+                        </a>
+                    </div>
+                    {% endif %}
+
+                    {% if accepted_submissions %}
+                    {% set unpublished_accepted = accepted_submissions | rejectattr('published_paper_id') | list %}
+                    {% if unpublished_accepted %}
+                    <div class="border rounded p-3 bg-light">
+                        <h6 class="mb-2"><i class="fas fa-check-circle text-success me-1"></i> Accepted Submissions Ready to Publish ({{ unpublished_accepted|length }})</h6>
+                        <div class="list-group list-group-flush">
+                            {% for sub in unpublished_accepted %}
+                            <div class="list-group-item bg-transparent px-0 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                <div>
+                                    <div class="fw-semibold small">{{ sub.paper_title }}</div>
+                                    <div class="text-muted" style="font-size: 0.78rem;">{{ sub.authors_display }}</div>
+                                </div>
+                                <a href="{{ url_for('admin_published_papers_create', conference_id=conference_id, submission_id=sub.paper_id, return_to='conference') }}" class="btn btn-sm btn-outline-success">
+                                    <i class="fas fa-fingerprint me-1"></i> Publish &amp; Assign DOI
+                                </a>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+                    {% endif %}
                 </div>
 
                 <!-- Gallery Tab -->
@@ -872,5 +979,14 @@ function formatRegistrationDetails(data) {
 function exportRegistrations() {
     window.location.href = `/admin/conferences/{{ conference_id }}/registrations/export`;
 }
+
+document.addEventListener('DOMContentLoaded', function () {
+    if (window.location.hash === '#published-papers') {
+        const tabBtn = document.getElementById('published-papers-tab');
+        if (tabBtn && typeof bootstrap !== 'undefined') {
+            bootstrap.Tab.getOrCreateInstance(tabBtn).show();
+        }
+    }
+});
 </script>
 {% endblock %}

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}Publications - Global Conferences{% endblock %}
-{% block meta_description %}Browse published research papers from GIIR conferences. Access conference proceedings and peer-reviewed publications.{% endblock %}
+{% block meta_description %}Browse published research papers with DOI numbers from GIIR conferences and access peer-reviewed proceedings.{% endblock %}
 
 {% block content %}
 <div class="pub-page">
@@ -9,26 +9,30 @@
     <!-- ═══════════════════════ HERO ═══════════════════════ -->
     <div class="pub-hero">
         <div class="pub-hero-bg"></div>
-        <div class="pub-hero-particles">
-            <span></span><span></span><span></span><span></span><span></span>
-        </div>
         <div class="pub-hero-inner">
             <div class="pub-hero-icon">
                 <i class="fas fa-book-reader"></i>
             </div>
             <h1 class="pub-hero-title">Publications</h1>
-            <p class="pub-hero-subtitle">Peer-reviewed research from GIIR international conferences</p>
+            <p class="pub-hero-subtitle">Peer-reviewed conference papers with DOI indexing and published proceedings</p>
             <div class="pub-hero-divider"></div>
             <div class="pub-hero-stats">
+                <div class="pub-stat">
+                    <span class="pub-stat-num">{{ published_papers|length }}</span>
+                    <span class="pub-stat-label">Published Papers</span>
+                </div>
+                <div class="pub-stat-sep"></div>
+                <div class="pub-stat">
+                    <span class="pub-stat-num">{{ conference_groups|length }}</span>
+                    <span class="pub-stat-label">Conferences</span>
+                </div>
+                {% if publications %}
+                <div class="pub-stat-sep"></div>
                 <div class="pub-stat">
                     <span class="pub-stat-num">{{ publications|length }}</span>
                     <span class="pub-stat-label">Collections</span>
                 </div>
-                <div class="pub-stat-sep"></div>
-                <div class="pub-stat">
-                    <i class="fas fa-external-link-alt"></i>
-                    <span class="pub-stat-label">Open Access</span>
-                </div>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -36,64 +40,195 @@
     <!-- ═══════════════════════ CONTENT ═══════════════════════ -->
     <div class="pub-container">
 
-        {% if publications %}
-        <!-- Search / Filter bar -->
+        {% if published_papers or publications %}
+        <!-- Search / Conference Filter bar -->
         <div class="pub-filter-bar">
             <div class="pub-search-wrap">
                 <i class="fas fa-search"></i>
-                <input type="text" id="pubSearch" placeholder="Search by conference name, title or year…" class="pub-search-input">
+                <input type="text" id="pubSearch" placeholder="Search by paper title, author, DOI number, keyword, or conference…" class="pub-search-input">
             </div>
+            {% if conference_groups %}
+            <div class="pub-conf-select-wrap">
+                <select id="pubConferenceFilter" class="pub-conf-select" aria-label="Filter by conference">
+                    <option value="">All Conferences ({{ published_papers|length }} papers)</option>
+                    {% for grp in conference_groups %}
+                    <option value="{{ grp.conference_id }}" {% if selected_conference == grp.conference_id %}selected{% endif %}>
+                        {{ grp.conference_name }}{% if grp.year %} ({{ grp.year }}){% endif %} — {{ grp.count }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% endif %}
         </div>
 
-        <!-- Cards grid -->
-        <div class="pub-grid" id="pubGrid">
-            {% for pub in publications %}
-            <div class="pub-card" data-search="{{ (pub.conference_name ~ ' ' ~ pub.title ~ ' ' ~ pub.year)|lower }}">
-                <div class="pub-card-accent"></div>
+        <!-- ═══════════ PUBLISHED PAPERS GROUPED BY CONFERENCE ═══════════ -->
+        {% if conference_groups %}
+        <section class="pub-section" id="publishedPapersSection">
+            <div class="pub-section-head">
+                <h2><i class="fas fa-fingerprint"></i> Published Conference Papers</h2>
+                <span class="pub-section-count" id="visiblePapersCount">{{ published_papers|length }} paper{{ 's' if published_papers|length != 1 else '' }}</span>
+            </div>
 
-                <div class="pub-card-header">
-                    <div class="pub-card-icon">
-                        <i class="fas fa-journal-whills"></i>
+            {% for grp in conference_groups %}
+            <div class="conf-papers-group" data-conference-group="{{ grp.conference_id }}">
+                <div class="conf-group-header">
+                    <div class="conf-group-title-wrap">
+                        <h3 class="conf-group-title">{{ grp.conference_name }}</h3>
+                        <div class="conf-group-badges">
+                            {% if grp.year %}<span class="pub-year-badge">{{ grp.year }}</span>{% endif %}
+                            <span class="conf-paper-count-badge">{{ grp.count }} paper{{ 's' if grp.count != 1 else '' }}</span>
+                        </div>
                     </div>
-                    <div class="pub-card-meta">
-                        {% if pub.year %}
-                        <span class="pub-year-badge">{{ pub.year }}</span>
-                        {% endif %}
-                    </div>
-                </div>
-
-                <div class="pub-card-body">
-                    <h2 class="pub-card-conference">{{ pub.conference_name }}</h2>
-                    {% if pub.title %}
-                    <h3 class="pub-card-title">{{ pub.title }}</h3>
-                    {% endif %}
-                    {% if pub.description %}
-                    <p class="pub-card-desc">{{ pub.description }}</p>
-                    {% endif %}
-                </div>
-
-                <div class="pub-card-footer">
-                    <div class="pub-card-url-preview">
-                        <i class="fas fa-link"></i>
-                        <span>{{ pub.external_url | truncate(45, True, '…') }}</span>
-                    </div>
-                    <a href="{{ pub.external_url }}"
-                       target="_blank"
-                       rel="noopener noreferrer"
-                       class="pub-view-btn"
-                       id="pub-view-{{ loop.index }}">
-                        <span>View Publications</span>
-                        <i class="fas fa-arrow-right"></i>
+                    <a href="{{ url_for('conference_details', conference_id=grp.conference_id) }}#published-papers" class="conf-group-link">
+                        View Conference <i class="fas fa-arrow-right"></i>
                     </a>
+                </div>
+
+                <div class="papers-list">
+                    {% for paper in grp.papers %}
+                    <article class="paper-item"
+                             data-conference="{{ grp.conference_id }}"
+                             data-search="{{ (paper.title ~ ' ' ~ paper.authors_display ~ ' ' ~ paper.doi ~ ' ' ~ grp.conference_name ~ ' ' ~ paper.year ~ ' ' ~ paper.research_area ~ ' ' ~ (paper.keywords|join(' ')) ~ ' ' ~ paper.volume_issue)|lower }}">
+                        <div class="paper-item-main">
+                            <div class="paper-item-top-meta">
+                                {% if paper.research_area %}
+                                <span class="paper-chip chip-area">{{ paper.research_area|replace('_', ' ')|title }}</span>
+                                {% endif %}
+                                {% if paper.presentation_type %}
+                                <span class="paper-chip">{{ paper.presentation_type|replace('_', ' ')|title }}</span>
+                                {% endif %}
+                                {% if paper.volume_issue %}
+                                <span class="paper-chip">{{ paper.volume_issue }}</span>
+                                {% endif %}
+                                {% if paper.pages %}
+                                <span class="paper-chip">pp. {{ paper.pages }}</span>
+                                {% endif %}
+                                {% if paper.published_date %}
+                                <span class="paper-chip"><i class="far fa-calendar"></i> {{ paper.published_date }}</span>
+                                {% endif %}
+                            </div>
+
+                            <h4 class="paper-item-title">
+                                <a href="{{ paper.paper_url }}" target="_blank" rel="noopener noreferrer">
+                                    {{ paper.title }}
+                                </a>
+                            </h4>
+
+                            {% if paper.authors %}
+                            <div class="paper-item-authors">
+                                <i class="fas fa-user-edit"></i>
+                                <span>
+                                    {% for author in paper.authors %}
+                                        <span class="author-entry">{{ author.name if author is mapping else author }}{% if author is mapping and author.institution %} <em class="author-inst">({{ author.institution }})</em>{% endif %}</span>{% if not loop.last %}, {% endif %}
+                                    {% endfor %}
+                                </span>
+                            </div>
+                            {% elif paper.authors_display %}
+                            <div class="paper-item-authors">
+                                <i class="fas fa-user-edit"></i>
+                                <span>{{ paper.authors_display }}</span>
+                            </div>
+                            {% endif %}
+
+                            {% if paper.abstract %}
+                            <details class="paper-abstract-toggle">
+                                <summary><i class="fas fa-align-left"></i> Abstract</summary>
+                                <p>{{ paper.abstract }}</p>
+                            </details>
+                            {% endif %}
+
+                            {% if paper.keywords %}
+                            <div class="paper-keywords">
+                                {% for kw in paper.keywords %}
+                                <span class="kw-pill">{{ kw }}</span>
+                                {% endfor %}
+                            </div>
+                            {% endif %}
+                        </div>
+
+                        <div class="paper-item-footer">
+                            <div class="doi-bar">
+                                <span class="doi-tag">DOI</span>
+                                <a href="{{ paper.doi_url }}" target="_blank" rel="noopener noreferrer" class="doi-code-link">
+                                    {{ paper.doi }}
+                                </a>
+                                <button type="button" class="doi-copy-btn" data-doi="{{ paper.doi }}" onclick="copyDoiText(this)" title="Copy DOI">
+                                    <i class="far fa-copy"></i> <span>Copy</span>
+                                </button>
+                            </div>
+                            <a href="{{ paper.paper_url }}" target="_blank" rel="noopener noreferrer" class="paper-open-btn">
+                                <span>View Published Paper</span>
+                                <i class="fas fa-external-link-alt"></i>
+                            </a>
+                        </div>
+                    </article>
+                    {% endfor %}
                 </div>
             </div>
             {% endfor %}
-        </div>
+        </section>
+        {% endif %}
+
+        <!-- ═══════════ EXTERNAL PROCEEDINGS COLLECTIONS ═══════════ -->
+        {% if publications %}
+        <section class="pub-section pub-collections-section" id="collectionsSection">
+            <div class="pub-section-head">
+                <h2><i class="fas fa-layer-group"></i> Proceedings Collections &amp; Portals</h2>
+                <span class="pub-section-count">{{ publications|length }} collection{{ 's' if publications|length != 1 else '' }}</span>
+            </div>
+
+            <div class="pub-grid" id="pubGrid">
+                {% for pub in publications %}
+                <div class="pub-card"
+                     data-conference="{{ pub.conference_id or '' }}"
+                     data-search="{{ (pub.conference_name ~ ' ' ~ pub.title ~ ' ' ~ pub.year ~ ' ' ~ pub.description)|lower }}">
+                    <div class="pub-card-accent"></div>
+
+                    <div class="pub-card-header">
+                        <div class="pub-card-icon">
+                            <i class="fas fa-journal-whills"></i>
+                        </div>
+                        <div class="pub-card-meta">
+                            {% if pub.year %}
+                            <span class="pub-year-badge">{{ pub.year }}</span>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <div class="pub-card-body">
+                        <h3 class="pub-card-conference">{{ pub.conference_name }}</h3>
+                        {% if pub.title %}
+                        <h4 class="pub-card-title">{{ pub.title }}</h4>
+                        {% endif %}
+                        {% if pub.description %}
+                        <p class="pub-card-desc">{{ pub.description }}</p>
+                        {% endif %}
+                    </div>
+
+                    <div class="pub-card-footer">
+                        <div class="pub-card-url-preview">
+                            <i class="fas fa-link"></i>
+                            <span>{{ pub.external_url | truncate(45, True, '…') }}</span>
+                        </div>
+                        <a href="{{ pub.external_url }}"
+                           target="_blank"
+                           rel="noopener noreferrer"
+                           class="pub-view-btn"
+                           id="pub-view-{{ loop.index }}">
+                            <span>View Publications</span>
+                            <i class="fas fa-arrow-right"></i>
+                        </a>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </section>
+        {% endif %}
 
         <!-- No-search-results state -->
         <div class="pub-no-results" id="pubNoResults" style="display:none;">
             <i class="fas fa-search"></i>
-            <p>No publications match your search.</p>
+            <p>No published papers or collections match your search.</p>
         </div>
 
         {% else %}
@@ -103,7 +238,7 @@
                 <i class="fas fa-book-open"></i>
             </div>
             <h2>No Publications Yet</h2>
-            <p>Published conference papers will appear here once they become available. Please check back soon.</p>
+            <p>Published conference papers and DOI listings will appear here once they become available. Please check back soon.</p>
             <a href="{{ url_for('home') }}" class="pub-btn-home">
                 <i class="fas fa-home"></i> Back to Home
             </a>
@@ -119,300 +254,360 @@
     --pc: {{ site_design.primary_color if site_design else '#007bff' }};
     --sc: {{ site_design.secondary_color if site_design else '#6c757d' }};
     --ac: {{ site_design.accent_color if site_design else '#28a745' }};
-    --tc: {{ site_design.text_color if site_design else '#333' }};
-    --bg: {{ site_design.background_color if site_design else '#ffffff' }};
-    --hbg: {{ site_design.header_background if site_design else '#f8f9fa' }};
+    --tc: {{ site_design.text_color if site_design else '#1e293b' }};
     --htc: {{ site_design.hero_text_color if site_design else '#ffffff' }};
 }
 
-/* ── Page wrapper ── */
 .pub-page { min-height: 100vh; background: #f5f7fb; }
 
 /* ── Hero ── */
 .pub-hero {
-    position: relative;
-    overflow: hidden;
-    background: linear-gradient(135deg, var(--pc) 0%, color-mix(in srgb, var(--pc) 60%, var(--ac)) 100%);
-    padding: 5rem 2rem 4rem;
-    text-align: center;
-    color: var(--htc);
+    position: relative; overflow: hidden;
+    background: linear-gradient(135deg, var(--pc) 0%, color-mix(in srgb, var(--pc) 62%, var(--ac)) 100%);
+    padding: 4.25rem 2rem 3.5rem;
+    text-align: center; color: var(--htc);
 }
 .pub-hero-bg {
     position: absolute; inset: 0;
     background: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.05'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
 }
-.pub-hero-particles {
-    position: absolute; inset: 0; pointer-events: none;
-}
-.pub-hero-particles span {
-    position: absolute;
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    background: rgba(255,255,255,0.3);
-    animation: float-particle 6s ease-in-out infinite;
-}
-.pub-hero-particles span:nth-child(1) { left:10%; top:20%; animation-delay:0s; }
-.pub-hero-particles span:nth-child(2) { left:30%; top:70%; animation-delay:1s; width:10px; height:10px; }
-.pub-hero-particles span:nth-child(3) { left:60%; top:15%; animation-delay:2s; width:4px; height:4px; }
-.pub-hero-particles span:nth-child(4) { left:80%; top:60%; animation-delay:3s; width:8px; height:8px; }
-.pub-hero-particles span:nth-child(5) { left:50%; top:50%; animation-delay:1.5s; width:5px; height:5px; }
-@keyframes float-particle {
-    0%,100% { transform: translateY(0) scale(1); opacity: 0.3; }
-    50%      { transform: translateY(-20px) scale(1.2); opacity: 0.6; }
-}
-
-.pub-hero-inner { position: relative; z-index: 1; max-width: 700px; margin: 0 auto; }
+.pub-hero-inner { position: relative; z-index: 1; max-width: 760px; margin: 0 auto; }
 .pub-hero-icon {
-    width: 90px; height: 90px; border-radius: 50%;
-    background: rgba(255,255,255,0.15);
-    backdrop-filter: blur(8px);
-    border: 2px solid rgba(255,255,255,0.3);
+    width: 80px; height: 80px; border-radius: 50%;
+    background: rgba(255,255,255,0.16); border: 2px solid rgba(255,255,255,0.3);
     display: flex; align-items: center; justify-content: center;
-    font-size: 2.5rem; margin: 0 auto 1.5rem;
-    animation: hero-bob 3s ease-in-out infinite;
+    font-size: 2.2rem; margin: 0 auto 1.25rem;
 }
-@keyframes hero-bob {
-    0%,100% { transform: translateY(0); }
-    50%      { transform: translateY(-8px); }
-}
-.pub-hero-title {
-    font-size: clamp(2rem, 5vw, 3.5rem);
-    font-weight: 800; margin-bottom: 0.75rem;
-    text-shadow: 0 2px 12px rgba(0,0,0,0.2);
-    animation: slide-down 0.8s ease-out;
-}
-.pub-hero-subtitle {
-    font-size: 1.15rem; opacity: 0.9; margin-bottom: 1.5rem;
-    animation: slide-up 0.8s ease-out 0.2s both;
-}
-.pub-hero-divider {
-    width: 60px; height: 4px; border-radius: 2px;
-    background: rgba(255,255,255,0.7); margin: 0 auto 2rem;
-    animation: expand-w 0.8s ease-out 0.5s both;
-}
-@keyframes expand-w { from { width: 0; } to { width: 60px; } }
-
+.pub-hero-title { font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 800; margin-bottom: 0.6rem; }
+.pub-hero-subtitle { font-size: 1.08rem; opacity: 0.92; margin-bottom: 1.25rem; }
+.pub-hero-divider { width: 56px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.7); margin: 0 auto 1.75rem; }
 .pub-hero-stats {
-    display: inline-flex; align-items: center; gap: 1.5rem;
-    background: rgba(255,255,255,0.12);
-    backdrop-filter: blur(8px);
-    border: 1px solid rgba(255,255,255,0.2);
-    border-radius: 50px; padding: 0.75rem 2rem;
+    display: inline-flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; justify-content: center;
+    background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.22);
+    border-radius: 50px; padding: 0.7rem 1.85rem;
 }
-.pub-stat { display: flex; flex-direction: column; align-items: center; gap: 0.2rem; }
-.pub-stat-num { font-size: 1.8rem; font-weight: 800; line-height: 1; }
-.pub-stat-label { font-size: 0.78rem; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.06em; }
-.pub-stat .fas { font-size: 1.3rem; }
-.pub-stat-sep { width: 1px; height: 40px; background: rgba(255,255,255,0.3); }
+.pub-stat { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; }
+.pub-stat-num { font-size: 1.55rem; font-weight: 800; line-height: 1; }
+.pub-stat-label { font-size: 0.74rem; opacity: 0.88; text-transform: uppercase; letter-spacing: 0.05em; }
+.pub-stat-sep { width: 1px; height: 34px; background: rgba(255,255,255,0.3); }
 
-/* ── Container ── */
-.pub-container { max-width: 1200px; margin: 0 auto; padding: 3rem 1.5rem 5rem; }
-
-/* ── Filter bar ── */
-.pub-filter-bar { margin-bottom: 2.5rem; }
-.pub-search-wrap {
-    position: relative; max-width: 480px; margin: 0 auto;
+/* ── Container & Filter bar ── */
+.pub-container { max-width: 1180px; margin: 0 auto; padding: 2.5rem 1.5rem 5rem; }
+.pub-filter-bar {
+    display: flex; gap: 1rem; flex-wrap: wrap; align-items: center;
+    margin-bottom: 2.25rem;
 }
+.pub-search-wrap { position: relative; flex: 1; min-width: 260px; }
 .pub-search-wrap .fas {
-    position: absolute; left: 1rem; top: 50%;
-    transform: translateY(-50%); color: var(--sc); pointer-events: none;
+    position: absolute; left: 1.1rem; top: 50%; transform: translateY(-50%);
+    color: var(--sc); pointer-events: none;
 }
 .pub-search-input {
-    width: 100%; padding: 0.85rem 1.25rem 0.85rem 2.75rem;
+    width: 100%; padding: 0.85rem 1.25rem 0.85rem 2.8rem;
     border: 2px solid #e2e8f0; border-radius: 50px;
-    font-size: 0.95rem; background: #fff;
-    transition: all 0.3s ease; outline: none;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.06);
+    font-size: 0.95rem; background: #fff; outline: none;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.05); transition: border-color 0.2s, box-shadow 0.2s;
 }
 .pub-search-input:focus {
     border-color: var(--pc);
-    box-shadow: 0 4px 20px rgba(0,0,0,0.1), 0 0 0 3px color-mix(in srgb, var(--pc) 15%, transparent);
+    box-shadow: 0 4px 18px rgba(0,0,0,0.08);
+}
+.pub-conf-select {
+    padding: 0.82rem 1.1rem; border: 2px solid #e2e8f0; border-radius: 50px;
+    background: #fff; font-size: 0.92rem; color: #1e293b; min-width: 260px;
+    outline: none; cursor: pointer; box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+}
+.pub-conf-select:focus { border-color: var(--pc); }
+
+/* ── Section header ── */
+.pub-section { margin-bottom: 3rem; }
+.pub-section-head {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1.5rem;
+}
+.pub-section-head h2 {
+    margin: 0; font-size: 1.45rem; font-weight: 700; color: #0f172a;
+    display: flex; align-items: center; gap: 0.6rem;
+}
+.pub-section-head h2 i { color: var(--pc); }
+.pub-section-count {
+    font-size: 0.85rem; font-weight: 600; color: #475569;
+    background: #e2e8f0; padding: 0.3rem 0.85rem; border-radius: 999px;
 }
 
-/* ── Grid ── */
-.pub-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-    gap: 2rem;
+/* ── Conference group & paper cards ── */
+.conf-papers-group {
+    background: #fff; border-radius: 18px;
+    border: 1px solid #e2e8f0; box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+    margin-bottom: 2rem; overflow: hidden;
+}
+.conf-group-header {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 1rem;
+    padding: 1.25rem 1.75rem;
+    background: linear-gradient(135deg, #f8fafc, #eff6ff);
+    border-bottom: 1px solid #e2e8f0;
+}
+.conf-group-title-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
+.conf-group-title { margin: 0; font-size: 1.18rem; font-weight: 700; color: #0f172a; }
+.conf-group-badges { display: flex; align-items: center; gap: 0.5rem; }
+.pub-year-badge {
+    background: linear-gradient(135deg, var(--ac), var(--pc));
+    color: #fff; font-weight: 700; font-size: 0.76rem;
+    padding: 0.25rem 0.72rem; border-radius: 999px;
+}
+.conf-paper-count-badge {
+    background: #fff; color: #334155; border: 1px solid #cbd5e1;
+    font-weight: 600; font-size: 0.76rem; padding: 0.22rem 0.7rem; border-radius: 999px;
+}
+.conf-group-link {
+    font-size: 0.86rem; font-weight: 600; color: var(--pc);
+    text-decoration: none; display: inline-flex; align-items: center; gap: 0.4rem;
+}
+.conf-group-link:hover { text-decoration: underline; }
+
+.papers-list { display: flex; flex-direction: column; }
+.paper-item {
+    padding: 1.4rem 1.75rem;
+    border-bottom: 1px solid #f1f5f9;
+    transition: background-color 0.2s ease;
+}
+.paper-item:last-child { border-bottom: none; }
+.paper-item:hover { background: #fafcff; }
+
+.paper-item-top-meta {
+    display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.55rem;
+}
+.paper-chip {
+    font-size: 0.75rem; font-weight: 600; color: #475569;
+    background: #f1f5f9; padding: 0.2rem 0.6rem; border-radius: 6px;
+}
+.paper-chip.chip-area { background: #eff6ff; color: #1d4ed8; }
+
+.paper-item-title {
+    margin: 0 0 0.45rem; font-size: 1.08rem; font-weight: 700; line-height: 1.4;
+}
+.paper-item-title a { color: #0f172a; text-decoration: none; }
+.paper-item-title a:hover { color: var(--pc); text-decoration: underline; }
+
+.paper-item-authors {
+    display: flex; align-items: baseline; gap: 0.5rem;
+    font-size: 0.9rem; color: #334155; margin-bottom: 0.6rem; line-height: 1.5;
+}
+.paper-item-authors i { color: #64748b; font-size: 0.82rem; flex-shrink: 0; }
+.author-inst { color: #64748b; font-style: normal; font-size: 0.84rem; }
+
+.paper-abstract-toggle {
+    margin: 0.5rem 0 0.65rem;
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;
+    padding: 0.55rem 0.9rem;
+}
+.paper-abstract-toggle summary {
+    cursor: pointer; font-size: 0.84rem; font-weight: 600; color: #334155;
+    list-style: none; display: flex; align-items: center; gap: 0.45rem;
+}
+.paper-abstract-toggle summary::-webkit-details-marker { display: none; }
+.paper-abstract-toggle p {
+    margin: 0.65rem 0 0.2rem; font-size: 0.88rem; color: #475569; line-height: 1.65;
 }
 
-/* ── Card ── */
+.paper-keywords { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem; }
+.kw-pill {
+    font-size: 0.74rem; color: #475569; background: #fff;
+    border: 1px solid #cbd5e1; border-radius: 999px; padding: 0.16rem 0.6rem;
+}
+
+.paper-item-footer {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 0.75rem;
+    margin-top: 0.75rem; padding-top: 0.75rem;
+    border-top: 1px dashed #e2e8f0;
+}
+.doi-bar {
+    display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;
+    background: #f8fafc; border: 1px solid #dbeafe; border-radius: 8px;
+    padding: 0.35rem 0.65rem;
+}
+.doi-tag {
+    font-size: 0.7rem; font-weight: 800; letter-spacing: 0.05em;
+    background: #1d4ed8; color: #fff; padding: 0.15rem 0.45rem; border-radius: 4px;
+}
+.doi-code-link {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.84rem; font-weight: 600; color: #1d4ed8; text-decoration: none;
+    word-break: break-all;
+}
+.doi-code-link:hover { text-decoration: underline; }
+.doi-copy-btn {
+    border: 1px solid #cbd5e1; background: #fff; color: #334155;
+    border-radius: 6px; padding: 0.18rem 0.5rem; font-size: 0.76rem; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;
+    transition: all 0.15s ease;
+}
+.doi-copy-btn:hover { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+
+.paper-open-btn {
+    display: inline-flex; align-items: center; gap: 0.5rem;
+    padding: 0.55rem 1.15rem; border-radius: 999px;
+    background: linear-gradient(135deg, var(--pc), color-mix(in srgb, var(--pc) 70%, var(--ac)));
+    color: #fff; font-weight: 600; font-size: 0.86rem; text-decoration: none;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.12);
+}
+.paper-open-btn:hover { color: #fff; transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0,0,0,0.18); }
+
+/* ── External Collections Grid (existing) ── */
+.pub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 1.75rem; }
 .pub-card {
-    position: relative;
-    background: #fff;
-    border-radius: 20px;
-    overflow: hidden;
-    box-shadow: 0 4px 20px rgba(0,0,0,0.07);
-    border: 1px solid rgba(0,0,0,0.06);
-    display: flex; flex-direction: column;
-    transition: transform 0.35s cubic-bezier(0.34,1.56,0.64,1),
-                box-shadow 0.35s ease;
-    animation: card-in 0.5s ease-out both;
+    position: relative; background: #fff; border-radius: 18px; overflow: hidden;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.06); border: 1px solid rgba(0,0,0,0.06);
+    display: flex; flex-direction: column; transition: transform 0.25s ease, box-shadow 0.25s ease;
 }
-.pub-card:hover {
-    transform: translateY(-8px) scale(1.01);
-    box-shadow: 0 20px 50px rgba(0,0,0,0.14);
-}
-@keyframes card-in {
-    from { opacity: 0; transform: translateY(24px); }
-    to   { opacity: 1; transform: translateY(0); }
-}
-.pub-card:nth-child(1) { animation-delay: 0.05s; }
-.pub-card:nth-child(2) { animation-delay: 0.1s; }
-.pub-card:nth-child(3) { animation-delay: 0.15s; }
-.pub-card:nth-child(4) { animation-delay: 0.2s; }
-.pub-card:nth-child(n+5) { animation-delay: 0.25s; }
-
+.pub-card:hover { transform: translateY(-5px); box-shadow: 0 16px 36px rgba(0,0,0,0.12); }
 .pub-card-accent {
     position: absolute; top: 0; left: 0; right: 0; height: 4px;
     background: linear-gradient(90deg, var(--pc), var(--ac));
-    transform: scaleX(0); transform-origin: left;
-    transition: transform 0.4s ease;
 }
-.pub-card:hover .pub-card-accent { transform: scaleX(1); }
-
-.pub-card-header {
-    display: flex; align-items: flex-start;
-    justify-content: space-between;
-    padding: 1.75rem 1.75rem 0;
-}
+.pub-card-header { display: flex; align-items: flex-start; justify-content: space-between; padding: 1.5rem 1.5rem 0; }
 .pub-card-icon {
-    width: 56px; height: 56px; border-radius: 14px;
+    width: 50px; height: 50px; border-radius: 12px;
     background: linear-gradient(135deg, var(--pc), var(--ac));
     display: flex; align-items: center; justify-content: center;
-    color: #fff; font-size: 1.5rem;
-    box-shadow: 0 6px 20px rgba(0,0,0,0.18);
-    flex-shrink: 0;
+    color: #fff; font-size: 1.35rem;
 }
-.pub-year-badge {
-    background: linear-gradient(135deg, var(--ac), var(--pc));
-    color: #fff; font-weight: 700; font-size: 0.8rem;
-    padding: 0.3rem 0.8rem; border-radius: 20px;
-    letter-spacing: 0.04em;
-}
-
-.pub-card-body {
-    padding: 1.25rem 1.75rem 1rem; flex: 1;
-}
-.pub-card-conference {
-    font-size: 1.15rem; font-weight: 700;
-    color: var(--tc); margin-bottom: 0.4rem; line-height: 1.3;
-}
-.pub-card-title {
-    font-size: 0.92rem; font-weight: 600;
-    color: var(--pc); margin-bottom: 0.6rem;
-}
-.pub-card-desc {
-    font-size: 0.88rem; color: var(--sc); line-height: 1.6; margin: 0;
-    display: -webkit-box; -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical; overflow: hidden;
-}
-
+.pub-card-body { padding: 1.1rem 1.5rem 0.9rem; flex: 1; }
+.pub-card-conference { font-size: 1.1rem; font-weight: 700; color: var(--tc); margin: 0 0 0.35rem; }
+.pub-card-title { font-size: 0.9rem; font-weight: 600; color: var(--pc); margin: 0 0 0.5rem; }
+.pub-card-desc { font-size: 0.87rem; color: var(--sc); line-height: 1.55; margin: 0; }
 .pub-card-footer {
-    padding: 1rem 1.75rem 1.75rem;
-    border-top: 1px solid #f0f3f8;
-    display: flex; flex-direction: column; gap: 0.75rem;
+    padding: 0.9rem 1.5rem 1.4rem; border-top: 1px solid #f0f3f8;
+    display: flex; flex-direction: column; gap: 0.65rem;
 }
 .pub-card-url-preview {
-    display: flex; align-items: center; gap: 0.5rem;
-    font-size: 0.78rem; color: #94a3b8;
+    display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: #94a3b8;
     overflow: hidden;
 }
-.pub-card-url-preview .fas { flex-shrink: 0; }
 .pub-card-url-preview span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
 .pub-view-btn {
-    display: flex; align-items: center; justify-content: center;
-    gap: 0.6rem;
-    padding: 0.75rem 1.5rem; border-radius: 50px;
+    display: flex; align-items: center; justify-content: center; gap: 0.55rem;
+    padding: 0.7rem 1.4rem; border-radius: 50px;
     background: linear-gradient(135deg, var(--pc), color-mix(in srgb, var(--pc) 70%, var(--ac)));
-    color: #fff; font-weight: 600; font-size: 0.92rem;
-    text-decoration: none;
-    transition: all 0.3s ease;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.15);
+    color: #fff; font-weight: 600; font-size: 0.9rem; text-decoration: none;
 }
-.pub-view-btn .fas { transition: transform 0.3s ease; }
-.pub-view-btn:hover {
-    color: #fff; text-decoration: none;
-    transform: translateX(3px);
-    box-shadow: 0 8px 25px rgba(0,0,0,0.22);
-}
-.pub-view-btn:hover .fas { transform: translateX(4px); }
+.pub-view-btn:hover { color: #fff; opacity: 0.95; }
 
-/* ── No results ── */
-.pub-no-results {
-    text-align: center; padding: 4rem 2rem;
-    color: var(--sc);
-}
-.pub-no-results .fas { font-size: 3rem; margin-bottom: 1rem; opacity: 0.4; }
-
-/* ── Empty state ── */
+/* ── Empty / No results ── */
+.pub-no-results { text-align: center; padding: 3.5rem 2rem; color: var(--sc); }
+.pub-no-results .fas { font-size: 2.6rem; margin-bottom: 0.85rem; opacity: 0.4; display: block; }
 .pub-empty {
-    text-align: center; padding: 5rem 2rem;
-    background: #fff; border-radius: 24px;
-    box-shadow: 0 10px 40px rgba(0,0,0,0.07);
-    border: 1px solid rgba(0,0,0,0.05);
+    text-align: center; padding: 4.5rem 2rem; background: #fff; border-radius: 20px;
+    box-shadow: 0 10px 36px rgba(0,0,0,0.06); border: 1px solid rgba(0,0,0,0.05);
 }
 .pub-empty-icon {
-    width: 110px; height: 110px; border-radius: 50%;
+    width: 100px; height: 100px; border-radius: 50%;
     background: linear-gradient(135deg, #f0f4ff, #e8f5e9);
     display: flex; align-items: center; justify-content: center;
-    font-size: 3rem; color: var(--pc);
-    margin: 0 auto 2rem;
+    font-size: 2.7rem; color: var(--pc); margin: 0 auto 1.5rem;
 }
-.pub-empty h2 { color: var(--tc); font-weight: 700; margin-bottom: 1rem; }
-.pub-empty p { color: var(--sc); max-width: 400px; margin: 0 auto 2rem; line-height: 1.7; }
+.pub-empty h2 { color: var(--tc); font-weight: 700; margin-bottom: 0.75rem; }
+.pub-empty p { color: var(--sc); max-width: 440px; margin: 0 auto 1.75rem; line-height: 1.65; }
 .pub-btn-home {
     display: inline-flex; align-items: center; gap: 0.5rem;
-    padding: 0.85rem 2rem; border-radius: 50px; font-weight: 600;
+    padding: 0.8rem 1.8rem; border-radius: 50px; font-weight: 600;
     background: linear-gradient(135deg, var(--pc), var(--ac));
     color: #fff; text-decoration: none;
-    transition: all 0.3s ease; box-shadow: 0 6px 20px rgba(0,0,0,0.15);
-}
-.pub-btn-home:hover {
-    color: #fff; text-decoration: none;
-    transform: translateY(-2px); box-shadow: 0 10px 30px rgba(0,0,0,0.2);
 }
 
-/* ── Animations ── */
-@keyframes slide-down {
-    from { opacity: 0; transform: translateY(-20px); }
-    to   { opacity: 1; transform: translateY(0); }
-}
-@keyframes slide-up {
-    from { opacity: 0; transform: translateY(20px); }
-    to   { opacity: 1; transform: translateY(0); }
-}
-
-/* ── Responsive ── */
 @media (max-width: 768px) {
-    .pub-hero { padding: 3.5rem 1rem 3rem; }
+    .pub-hero { padding: 3.25rem 1rem 2.75rem; }
+    .pub-filter-bar { flex-direction: column; align-items: stretch; }
+    .pub-conf-select { min-width: 100%; }
+    .conf-group-header, .paper-item { padding: 1.15rem 1.15rem; }
     .pub-grid { grid-template-columns: 1fr; }
-    .pub-hero-stats { padding: 0.6rem 1.25rem; gap: 1rem; }
-    .pub-stat-num { font-size: 1.4rem; }
 }
 </style>
 
 <!-- ═══════════════════════ SCRIPTS ═══════════════════════ -->
 <script>
+function copyDoiText(btn) {
+    const doi = btn.getAttribute('data-doi') || '';
+    if (!doi) return;
+    const done = function () {
+        const span = btn.querySelector('span');
+        if (span) {
+            const orig = span.textContent;
+            span.textContent = 'Copied!';
+            setTimeout(function () { span.textContent = orig; }, 1600);
+        }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(doi).then(done).catch(done);
+    } else {
+        const ta = document.createElement('textarea');
+        ta.value = doi;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        done();
+    }
+}
+
 (function () {
     const searchInput = document.getElementById('pubSearch');
-    const grid = document.getElementById('pubGrid');
+    const confFilter = document.getElementById('pubConferenceFilter');
     const noResults = document.getElementById('pubNoResults');
-    if (!searchInput || !grid) return;
+    const visibleCountEl = document.getElementById('visiblePapersCount');
 
-    searchInput.addEventListener('input', function () {
-        const q = this.value.trim().toLowerCase();
-        const cards = grid.querySelectorAll('.pub-card');
-        let visible = 0;
-        cards.forEach(function (card) {
-            const text = card.dataset.search || '';
-            const show = !q || text.includes(q);
-            card.style.display = show ? '' : 'none';
-            if (show) visible++;
+    function applyFilter() {
+        const q = searchInput ? searchInput.value.trim().toLowerCase() : '';
+        const selectedConf = confFilter ? confFilter.value : '';
+
+        let visiblePapers = 0;
+        const groups = document.querySelectorAll('.conf-papers-group');
+        groups.forEach(function (grp) {
+            const grpConf = grp.getAttribute('data-conference-group') || '';
+            const items = grp.querySelectorAll('.paper-item');
+            let groupVisible = 0;
+            items.forEach(function (item) {
+                const matchConf = !selectedConf || grpConf === selectedConf;
+                const matchQuery = !q || (item.dataset.search || '').includes(q);
+                const show = matchConf && matchQuery;
+                item.style.display = show ? '' : 'none';
+                if (show) {
+                    groupVisible++;
+                    visiblePapers++;
+                }
+            });
+            grp.style.display = groupVisible > 0 ? '' : 'none';
         });
-        if (noResults) noResults.style.display = visible === 0 ? 'block' : 'none';
-    });
+
+        let visibleCollections = 0;
+        const cards = document.querySelectorAll('#pubGrid .pub-card');
+        cards.forEach(function (card) {
+            const cardConf = card.dataset.conference || '';
+            const matchConf = !selectedConf || !cardConf || cardConf === selectedConf;
+            const matchQuery = !q || (card.dataset.search || '').includes(q);
+            const show = matchConf && matchQuery;
+            card.style.display = show ? '' : 'none';
+            if (show) visibleCollections++;
+        });
+        const colSection = document.getElementById('collectionsSection');
+        if (colSection) {
+            colSection.style.display = (cards.length > 0 && visibleCollections > 0) ? '' : (cards.length > 0 ? 'none' : '');
+        }
+
+        if (visibleCountEl) {
+            visibleCountEl.textContent = visiblePapers + ' paper' + (visiblePapers === 1 ? '' : 's');
+        }
+        if (noResults) {
+            noResults.style.display = (visiblePapers === 0 && visibleCollections === 0) ? 'block' : 'none';
+        }
+    }
+
+    if (searchInput) searchInput.addEventListener('input', applyFilter);
+    if (confFilter) confFilter.addEventListener('change', applyFilter);
+    applyFilter();
 })();
 </script>
 {% endblock %}

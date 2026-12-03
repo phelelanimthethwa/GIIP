@@ -138,6 +138,12 @@
                         <i class="fas fa-eye"></i> Peer Review
                     </span>
                     {% endif %}
+                    {% set pub_count = (published_paper_counts or {}).get(conference_id, 0) %}
+                    {% if pub_count %}
+                    <span class="feature-tag">
+                        <i class="fas fa-book-reader"></i> {{ pub_count }} Published Paper{{ 's' if pub_count != 1 else '' }}
+                    </span>
+                    {% endif %}
                 </div>
             </div>
 
@@ -146,6 +152,12 @@
                    class="btn btn-outline">
                     <i class="fas fa-info-circle"></i> View Details
                 </a>
+                {% if (published_paper_counts or {}).get(conference_id, 0) %}
+                <a href="{{ url_for('conference_details', conference_id=conference_id) }}#published-papers"
+                   class="btn btn-outline">
+                    <i class="fas fa-book-reader"></i> Published Papers
+                </a>
+                {% endif %}
                 {% if conference.basic_info.status == 'active' %}
                     {% if conference.settings.registration_enabled %}
                     <a href="{{ url_for('conference_registration', conference_id=conference_id) }}" 

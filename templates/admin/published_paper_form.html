@@ -1,0 +1,610 @@
+{% extends "admin/base_admin.html" %}
+
+{% block title %}{{ 'Edit' if is_edit else 'Add' }} Published Paper - Admin{% endblock %}
+
+{% block content %}
+<div class="admin-dashboard">
+
+    <!-- Header -->
+    <div class="dashboard-header">
+        <div class="header-content">
+            <h1>
+                <i class="fas fa-{{ 'edit' if is_edit else 'file-signature' }}"></i>
+                {{ 'Edit' if is_edit else 'Add' }} Published Paper
+            </h1>
+            <p>
+                {% if is_edit %}
+                    Update paper metadata, DOI number, external URL, or optional admin-only PDF archive
+                {% else %}
+                    Publish a conference paper with its DOI number — enter manually or import from accepted submissions
+                {% endif %}
+            </p>
+        </div>
+        <div class="quick-actions">
+            {% if return_to == 'conference' and preselect_conf %}
+            <a href="{{ url_for('admin_conference_details', conference_id=preselect_conf) }}#published-papers" class="btn btn-secondary">
+                <i class="fas fa-arrow-left"></i> Back to Conference
+            </a>
+            {% elif return_to == 'submissions' %}
+            <a href="{{ url_for('admin_submissions') }}" class="btn btn-secondary">
+                <i class="fas fa-arrow-left"></i> Back to Submissions
+            </a>
+            {% else %}
+            <a href="{{ url_for('admin_publications') }}" class="btn btn-secondary">
+                <i class="fas fa-arrow-left"></i> Back to Publications
+            </a>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Form Card -->
+    <div class="admin-card pub-form-card">
+        <form method="POST"
+              enctype="multipart/form-data"
+              action="{{ url_for('admin_published_papers_edit', conference_id=preselect_conf, paper_id=paper.id) if is_edit else url_for('admin_published_papers_create') }}">
+            <input type="hidden" name="return_to" value="{{ return_to or '' }}">
+
+            <!-- 1. Conference & Accepted Submission Importer -->
+            <div class="form-section">
+                <div class="form-section-label">
+                    <div class="form-section-icon"><i class="fas fa-calendar-check"></i></div>
+                    <div>
+                        <h3>Conference &amp; Source</h3>
+                        <p>Select the conference and optionally auto-fill from an accepted submission</p>
+                    </div>
+                </div>
+                <div class="form-fields">
+                    <div class="field-group">
+                        <label for="conference_id" class="field-label">Conference <span class="req">*</span></label>
+                        {% set selected_conf = (paper.conference_id if paper and paper.conference_id else preselect_conf) %}
+                        <select name="conference_id" id="conference_id" class="field-control" required>
+                            <option value="">— Select a conference —</option>
+                            {% for conf_id, conf in conferences.items() %}
+                            <option value="{{ conf_id }}"
+                                    data-year="{{ conf.basic_info.year | default('') }}"
+                                    {% if selected_conf == conf_id %}selected{% endif %}>
+                                {{ conf.basic_info.name }}{% if conf.basic_info.year %} ({{ conf.basic_info.year }}){% endif %}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="field-group import-box">
+                        <label for="submission_picker" class="field-label">
+                            <i class="fas fa-magic text-primary me-1"></i>
+                            Import from Accepted Submission <span class="optional">(optional — leave blank for manual entry)</span>
+                        </label>
+                        <select id="submission_picker" class="field-control">
+                            <option value="">— Manual entry (do not link a submission) —</option>
+                        </select>
+                        <input type="hidden" name="submission_id" id="submission_id"
+                               value="{{ paper.submission_id if paper and paper.submission_id else (preselect_sub or '') }}">
+                        <span class="field-hint" id="submissionPickerHint">
+                            Select a conference above to load its accepted submissions. Picking one auto-fills title, authors, abstract, keywords, and research area.
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="form-divider"></div>
+
+            <!-- 2. Paper Details -->
+            <div class="form-section">
+                <div class="form-section-label">
+                    <div class="form-section-icon"><i class="fas fa-file-alt"></i></div>
+                    <div>
+                        <h3>Paper Information</h3>
+                        <p>Standard bibliographic metadata displayed to users</p>
+                    </div>
+                </div>
+                <div class="form-fields">
+                    <div class="field-group">
+                        <label for="title" class="field-label">Paper Title <span class="req">*</span></label>
+                        <input type="text" name="title" id="title" class="field-control" required
+                               placeholder="Full title of the published paper"
+                               value="{{ paper.title if paper else '' }}">
+                    </div>
+
+                    <div class="field-row">
+                        <div class="field-group flex-1">
+                            <label for="research_area" class="field-label">Research Area / Track <span class="optional">(optional)</span></label>
+                            <input type="text" name="research_area" id="research_area" class="field-control"
+                                   placeholder="e.g. Artificial Intelligence, Sustainability, Education"
+                                   value="{{ paper.research_area if paper else '' }}">
+                        </div>
+                        <div class="field-group flex-1">
+                            <label for="presentation_type" class="field-label">Paper / Presentation Type <span class="optional">(optional)</span></label>
+                            {% set ptype = paper.presentation_type if paper else '' %}
+                            <select name="presentation_type" id="presentation_type" class="field-control">
+                                <option value="">— Select type —</option>
+                                <option value="full_paper" {% if ptype == 'full_paper' %}selected{% endif %}>Full Research Paper</option>
+                                <option value="oral" {% if ptype == 'oral' %}selected{% endif %}>Oral Presentation</option>
+                                <option value="poster" {% if ptype == 'poster' %}selected{% endif %}>Poster Paper</option>
+                                <option value="short_paper" {% if ptype == 'short_paper' %}selected{% endif %}>Short Paper</option>
+                                <option value="keynote" {% if ptype == 'keynote' %}selected{% endif %}>Keynote / Invited Paper</option>
+                                <option value="workshop" {% if ptype == 'workshop' %}selected{% endif %}>Workshop Paper</option>
+                                {% if ptype and ptype not in ['full_paper', 'oral', 'poster', 'short_paper', 'keynote', 'workshop'] %}
+                                <option value="{{ ptype }}" selected>{{ ptype|replace('_', ' ')|title }}</option>
+                                {% endif %}
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="abstract" class="field-label">Abstract <span class="optional">(optional)</span></label>
+                        <textarea name="abstract" id="abstract" class="field-control" rows="4"
+                                  placeholder="Paper abstract shown in the expandable summary on the publications page">{{ paper.abstract if paper else '' }}</textarea>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="keywords" class="field-label">Keywords <span class="optional">(comma-separated, optional)</span></label>
+                        <input type="text" name="keywords" id="keywords" class="field-control"
+                               placeholder="e.g. machine learning, climate resilience, smart grids"
+                               value="{{ paper.keywords|join(', ') if paper and paper.keywords is iterable and paper.keywords is not string else (paper.keywords if paper else '') }}">
+                    </div>
+                </div>
+            </div>
+
+            <div class="form-divider"></div>
+
+            <!-- 3. Authors -->
+            <div class="form-section">
+                <div class="form-section-label">
+                    <div class="form-section-icon"><i class="fas fa-users"></i></div>
+                    <div>
+                        <h3>Authors</h3>
+                        <p>Add all authors and their affiliations in publication order</p>
+                    </div>
+                </div>
+                <div class="form-fields">
+                    <div id="authorsContainer" class="authors-rows">
+                        {% set existing_authors = paper.authors if (paper and paper.authors) else [] %}
+                        {% if existing_authors %}
+                            {% for author in existing_authors %}
+                            <div class="author-row">
+                                <input type="text" name="author_name[]" class="field-control" required
+                                       placeholder="Author full name *"
+                                       value="{{ author.name if author is mapping else author }}">
+                                <input type="text" name="author_institution[]" class="field-control"
+                                       placeholder="Institution / Affiliation (optional)"
+                                       value="{{ author.institution if author is mapping else '' }}">
+                                <button type="button" class="btn btn-sm btn-outline-danger remove-author-btn" onclick="removeAuthorRow(this)" title="Remove author">
+                                    <i class="fas fa-times"></i>
+                                </button>
+                            </div>
+                            {% endfor %}
+                        {% else %}
+                            <div class="author-row">
+                                <input type="text" name="author_name[]" class="field-control" required
+                                       placeholder="Author full name *">
+                                <input type="text" name="author_institution[]" class="field-control"
+                                       placeholder="Institution / Affiliation (optional)">
+                                <button type="button" class="btn btn-sm btn-outline-danger remove-author-btn" onclick="removeAuthorRow(this)" title="Remove author">
+                                    <i class="fas fa-times"></i>
+                                </button>
+                            </div>
+                        {% endif %}
+                    </div>
+                    <div>
+                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="addAuthorRow('', '')">
+                            <i class="fas fa-plus"></i> Add Co-Author
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="form-divider"></div>
+
+            <!-- 4. Publication Details & DOI -->
+            <div class="form-section">
+                <div class="form-section-label">
+                    <div class="form-section-icon"><i class="fas fa-fingerprint"></i></div>
+                    <div>
+                        <h3>DOI &amp; Publication Link</h3>
+                        <p>Users will access this paper exclusively via its DOI / external URL (no public download)</p>
+                    </div>
+                </div>
+                <div class="form-fields">
+                    <div class="field-group">
+                        <label for="doi" class="field-label">DOI Number <span class="req">*</span></label>
+                        <div class="doi-input-wrap">
+                            <span class="doi-prefix">DOI</span>
+                            <input type="text" name="doi" id="doi" class="field-control doi-input" required
+                                   placeholder="10.1234/giir.2026.001 (or paste https://doi.org/10.1234/...)"
+                                   value="{{ paper.doi if paper else '' }}">
+                        </div>
+                        <span class="field-hint">Enter the DOI identifier (e.g. <code>10.1000/xyz123</code>). Full <code>https://doi.org/…</code> URLs are normalized automatically.</span>
+                        <div class="url-preview" id="doiPreview" style="display:none;">
+                            <i class="fas fa-external-link-alt"></i>
+                            <a href="#" id="doiPreviewLink" target="_blank" rel="noopener noreferrer"></a>
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="paper_url" class="field-label">External Paper URL <span class="optional">(optional — defaults to https://doi.org/&lt;DOI&gt;)</span></label>
+                        <div class="url-input-wrap">
+                            <i class="fas fa-globe url-icon"></i>
+                            <input type="url" name="paper_url" id="paper_url" class="field-control url-input"
+                                   placeholder="https://publisher.org/article/... (leave blank to link directly to DOI)"
+                                   value="{{ paper.paper_url if paper and paper.paper_url != paper.doi_url else '' }}">
+                        </div>
+                        <span class="field-hint">Only URL access is shown to visitors on the public site.</span>
+                    </div>
+
+                    <div class="field-row field-row-3">
+                        <div class="field-group flex-1">
+                            <label for="year" class="field-label">Year</label>
+                            <input type="text" name="year" id="year" class="field-control" maxlength="4"
+                                   placeholder="e.g. 2026"
+                                   value="{{ paper.year if paper else '' }}">
+                        </div>
+                        <div class="field-group flex-1">
+                            <label for="pages" class="field-label">Pages <span class="optional">(optional)</span></label>
+                            <input type="text" name="pages" id="pages" class="field-control"
+                                   placeholder="e.g. 12–24"
+                                   value="{{ paper.pages if paper else '' }}">
+                        </div>
+                        <div class="field-group flex-1">
+                            <label for="published_date" class="field-label">Published Date <span class="optional">(optional)</span></label>
+                            <input type="date" name="published_date" id="published_date" class="field-control"
+                                   value="{{ paper.published_date if paper else '' }}">
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="volume_issue" class="field-label">Proceedings Volume / Issue / ISBN <span class="optional">(optional)</span></label>
+                        <input type="text" name="volume_issue" id="volume_issue" class="field-control"
+                               placeholder="e.g. Proceedings Vol. 4, ISBN 978-0-123456-78-9"
+                               value="{{ paper.volume_issue if paper else '' }}">
+                    </div>
+                </div>
+            </div>
+
+            <div class="form-divider"></div>
+
+            <!-- 5. Optional Admin-Only PDF Archive -->
+            <div class="form-section">
+                <div class="form-section-label">
+                    <div class="form-section-icon pdf-icon"><i class="fas fa-file-pdf"></i></div>
+                    <div>
+                        <h3>Optional PDF (Admin Only)</h3>
+                        <p>Optionally archive a PDF copy for internal admin reference. Visitors will <strong>never</strong> see or download this file.</p>
+                    </div>
+                </div>
+                <div class="form-fields">
+                    {% if is_edit and paper and paper.has_admin_pdf %}
+                    <div class="existing-pdf-box">
+                        <div class="existing-pdf-info">
+                            <i class="fas fa-file-pdf text-danger fa-lg"></i>
+                            <div>
+                                <strong>{{ paper.admin_pdf_filename or 'Archived PDF' }}</strong>
+                                <div class="small text-muted">
+                                    Admin-only file
+                                    {% if paper.admin_pdf_size %}
+                                    · {{ '%.2f'|format(paper.admin_pdf_size / 1024 / 1024) }} MB
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="existing-pdf-actions">
+                            <a href="{{ url_for('admin_published_paper_pdf', conference_id=preselect_conf, paper_id=paper.id) }}"
+                               target="_blank" class="btn btn-sm btn-outline-primary">
+                                <i class="fas fa-eye"></i> View PDF
+                            </a>
+                            <label class="btn btn-sm btn-outline-danger mb-0 remove-pdf-toggle">
+                                <input type="checkbox" name="remove_admin_pdf" value="1" class="me-1">
+                                Remove PDF
+                            </label>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    <div class="field-group">
+                        <label for="admin_pdf" class="field-label">
+                            {{ 'Replace PDF Copy' if (is_edit and paper and paper.has_admin_pdf) else 'Attach PDF Copy' }}
+                            <span class="optional">(optional, .pdf only, max 25 MB, admin-only)</span>
+                        </label>
+                        <input type="file" name="admin_pdf" id="admin_pdf" class="field-control" accept="application/pdf,.pdf">
+                        <span class="field-hint">
+                            <i class="fas fa-lock me-1"></i> Stored privately — not exposed or downloadable on any user-facing page.
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="form-footer">
+                <a href="{{ url_for('admin_publications') }}" class="btn btn-light">
+                    <i class="fas fa-times"></i> Cancel
+                </a>
+                <button type="submit" class="btn btn-primary pub-save-btn">
+                    <i class="fas fa-save"></i>
+                    {{ 'Save Changes' if is_edit else 'Publish Paper' }}
+                </button>
+            </div>
+        </form>
+    </div>
+
+</div>
+
+<style>
+.admin-dashboard { padding: 1.5rem; }
+.dashboard-header {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem;
+}
+.header-content h1 {
+    margin: 0; display: flex; align-items: center; gap: 0.5rem;
+    color: var(--primary-color); font-size: 1.6rem;
+}
+.header-content p { margin: 0.3rem 0 0; color: var(--text-secondary, #6b7280); font-size: 0.9rem; }
+.quick-actions { display: flex; gap: 0.75rem; }
+
+.admin-card {
+    background: #fff; border-radius: 16px; padding: 2rem;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.07);
+    border: 1px solid rgba(0,0,0,0.06);
+}
+.pub-form-card { max-width: 960px; }
+
+.form-section {
+    display: grid; grid-template-columns: 240px 1fr;
+    gap: 2rem; align-items: flex-start;
+    padding: 1.5rem 0;
+}
+.form-section-label { display: flex; align-items: flex-start; gap: 0.8rem; padding-top: 0.2rem; }
+.form-section-icon {
+    width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0;
+    background: linear-gradient(135deg, var(--primary-color), #6366f1);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 1rem;
+}
+.form-section-icon.pdf-icon {
+    background: linear-gradient(135deg, #dc2626, #f97316);
+}
+.form-section-label h3 { margin: 0 0 0.25rem; font-size: 0.95rem; font-weight: 700; color: #1f2937; }
+.form-section-label p { margin: 0; font-size: 0.82rem; color: #6b7280; line-height: 1.45; }
+.form-divider { border-top: 1px solid #f3f4f6; }
+
+.form-fields { display: flex; flex-direction: column; gap: 1rem; }
+.field-row { display: flex; gap: 1rem; }
+.flex-1 { flex: 1; }
+.field-group { display: flex; flex-direction: column; gap: 0.35rem; }
+.field-label { font-size: 0.875rem; font-weight: 600; color: #374151; }
+.req { color: #ef4444; }
+.optional { font-weight: 400; color: #9ca3af; font-size: 0.8rem; }
+.field-control {
+    padding: 0.65rem 0.9rem;
+    border: 1.5px solid #e5e7eb; border-radius: 8px;
+    font-size: 0.9rem; outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    width: 100%; color: #1f2937; background: #fafafa;
+}
+.field-control:focus {
+    border-color: var(--primary-color); background: #fff;
+    box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.14);
+}
+textarea.field-control { resize: vertical; min-height: 96px; }
+.field-hint { font-size: 0.78rem; color: #6b7280; }
+
+.import-box {
+    background: #f8fafc;
+    border: 1.5px dashed #cbd5e1;
+    border-radius: 10px;
+    padding: 0.95rem 1rem;
+}
+
+.authors-rows { display: flex; flex-direction: column; gap: 0.6rem; }
+.author-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 0.6rem;
+    align-items: center;
+}
+.remove-author-btn { height: 40px; width: 38px; display: inline-flex; align-items: center; justify-content: center; }
+
+.doi-input-wrap { display: flex; align-items: stretch; }
+.doi-prefix {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 0 0.85rem; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em;
+    background: #eff6ff; color: #1d4ed8;
+    border: 1.5px solid #e5e7eb; border-right: none;
+    border-radius: 8px 0 0 8px;
+}
+.doi-input { border-radius: 0 8px 8px 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+.url-input-wrap { position: relative; }
+.url-icon { position: absolute; left: 0.9rem; top: 50%; transform: translateY(-50%); color: #9ca3af; pointer-events: none; }
+.url-input { padding-left: 2.4rem; }
+
+.url-preview {
+    display: flex; align-items: center; gap: 0.45rem;
+    font-size: 0.82rem; color: #1d4ed8; margin-top: 0.25rem;
+}
+.url-preview a { color: #1d4ed8; text-decoration: none; word-break: break-all; }
+.url-preview a:hover { text-decoration: underline; }
+
+.existing-pdf-box {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 0.75rem;
+    padding: 0.85rem 1rem; border-radius: 10px;
+    background: #fef2f2; border: 1px solid #fecaca;
+}
+.existing-pdf-info { display: flex; align-items: center; gap: 0.75rem; }
+.existing-pdf-actions { display: flex; align-items: center; gap: 0.5rem; }
+.remove-pdf-toggle { cursor: pointer; display: inline-flex; align-items: center; }
+
+.form-footer {
+    display: flex; justify-content: flex-end; gap: 0.75rem;
+    margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid #f3f4f6;
+}
+.pub-save-btn { padding: 0.65rem 1.75rem; font-size: 0.95rem; }
+
+@media (max-width: 768px) {
+    .form-section { grid-template-columns: 1fr; gap: 1rem; }
+    .field-row { flex-direction: column; }
+    .author-row { grid-template-columns: 1fr; }
+}
+</style>
+
+<script>
+let loadedSubmissions = {};
+const initialSubId = {{ (paper.submission_id if paper and paper.submission_id else (preselect_sub or '')) | tojson }};
+const isEditMode = {{ 'true' if is_edit else 'false' }};
+
+function addAuthorRow(name, institution) {
+    const container = document.getElementById('authorsContainer');
+    const row = document.createElement('div');
+    row.className = 'author-row';
+    row.innerHTML =
+        '<input type="text" name="author_name[]" class="field-control" required placeholder="Author full name *">' +
+        '<input type="text" name="author_institution[]" class="field-control" placeholder="Institution / Affiliation (optional)">' +
+        '<button type="button" class="btn btn-sm btn-outline-danger remove-author-btn" onclick="removeAuthorRow(this)" title="Remove author"><i class="fas fa-times"></i></button>';
+    row.querySelector('input[name="author_name[]"]').value = name || '';
+    row.querySelector('input[name="author_institution[]"]').value = institution || '';
+    container.appendChild(row);
+}
+
+function removeAuthorRow(btn) {
+    const container = document.getElementById('authorsContainer');
+    if (container.querySelectorAll('.author-row').length <= 1) {
+        const inputs = btn.closest('.author-row').querySelectorAll('input');
+        inputs.forEach(i => i.value = '');
+        return;
+    }
+    btn.closest('.author-row').remove();
+}
+
+function setAuthorsRows(authors) {
+    const container = document.getElementById('authorsContainer');
+    container.innerHTML = '';
+    if (Array.isArray(authors) && authors.length) {
+        authors.forEach(a => {
+            addAuthorRow(a.name || '', a.institution || '');
+        });
+    } else {
+        addAuthorRow('', '');
+    }
+}
+
+async function loadAcceptedSubmissions(confId, selectSubId) {
+    const picker = document.getElementById('submission_picker');
+    const hint = document.getElementById('submissionPickerHint');
+    loadedSubmissions = {};
+    picker.innerHTML = '<option value="">— Manual entry (do not link a submission) —</option>';
+
+    if (!confId) {
+        hint.textContent = 'Select a conference above to load its accepted submissions.';
+        return;
+    }
+
+    hint.textContent = 'Loading accepted submissions…';
+    try {
+        const resp = await fetch('/admin/api/conferences/' + encodeURIComponent(confId) + '/accepted-submissions');
+        const data = await resp.json();
+        const subs = (data && data.submissions) ? data.submissions : [];
+        if (!subs.length) {
+            hint.textContent = 'No accepted submissions found for this conference. You can enter the paper manually below.';
+            return;
+        }
+        subs.forEach(sub => {
+            loadedSubmissions[sub.paper_id] = sub;
+            const opt = document.createElement('option');
+            opt.value = sub.paper_id;
+            const statusTag = sub.published_doi ? ' [Already published: ' + sub.published_doi + ']' : '';
+            opt.textContent = sub.paper_title + (sub.authors_display ? ' — ' + sub.authors_display : '') + statusTag;
+            if (selectSubId && selectSubId === sub.paper_id) {
+                opt.selected = true;
+            }
+            picker.appendChild(opt);
+        });
+        hint.textContent = subs.length + ' accepted submission(s) available. Choose one to auto-fill all paper fields.';
+    } catch (err) {
+        console.error('Failed loading accepted submissions:', err);
+        hint.textContent = 'Could not load accepted submissions. You can still enter details manually.';
+    }
+}
+
+function normalizeDoiPreview(raw) {
+    let val = (raw || '').trim();
+    val = val.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '');
+    val = val.replace(/^doi:\s*/i, '').trim();
+    return val;
+}
+
+function updateDoiPreview() {
+    const input = document.getElementById('doi');
+    const box = document.getElementById('doiPreview');
+    const link = document.getElementById('doiPreviewLink');
+    const clean = normalizeDoiPreview(input.value);
+    if (/^10\.\d{4,9}\/\S+$/.test(clean)) {
+        const url = 'https://doi.org/' + clean;
+        link.href = url;
+        link.textContent = url;
+        box.style.display = 'flex';
+    } else {
+        box.style.display = 'none';
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    const confSelect = document.getElementById('conference_id');
+    const subPicker = document.getElementById('submission_picker');
+    const subHidden = document.getElementById('submission_id');
+    const yearInput = document.getElementById('year');
+    const doiInput = document.getElementById('doi');
+
+    confSelect.addEventListener('change', function () {
+        const opt = this.options[this.selectedIndex];
+        if (opt && opt.dataset.year && !yearInput.value) {
+            yearInput.value = opt.dataset.year;
+        }
+        subHidden.value = '';
+        loadAcceptedSubmissions(this.value, '');
+    });
+
+    subPicker.addEventListener('change', function () {
+        const sid = this.value;
+        subHidden.value = sid;
+        if (!sid || !loadedSubmissions[sid]) return;
+        const sub = loadedSubmissions[sid];
+        document.getElementById('title').value = sub.paper_title || '';
+        document.getElementById('abstract').value = sub.paper_abstract || '';
+        document.getElementById('keywords').value = (sub.keywords || []).join(', ');
+        document.getElementById('research_area').value = sub.research_area || '';
+        const pt = document.getElementById('presentation_type');
+        if (sub.presentation_type) {
+            let found = false;
+            for (let i = 0; i < pt.options.length; i++) {
+                if (pt.options[i].value === sub.presentation_type) { found = true; break; }
+            }
+            if (!found) {
+                const o = document.createElement('option');
+                o.value = sub.presentation_type;
+                o.textContent = sub.presentation_type.replace(/_/g, ' ');
+                pt.appendChild(o);
+            }
+            pt.value = sub.presentation_type;
+        }
+        if (sub.authors && sub.authors.length) {
+            setAuthorsRows(sub.authors);
+        }
+        const opt = confSelect.options[confSelect.selectedIndex];
+        if (opt && opt.dataset.year && !yearInput.value) {
+            yearInput.value = opt.dataset.year;
+        }
+    });
+
+    doiInput.addEventListener('input', updateDoiPreview);
+    updateDoiPreview();
+
+    if (confSelect.value) {
+        const opt = confSelect.options[confSelect.selectedIndex];
+        if (!isEditMode && opt && opt.dataset.year && !yearInput.value) {
+            yearInput.value = opt.dataset.year;
+        }
+        loadAcceptedSubmissions(confSelect.value, initialSubId);
+    }
+});
+</script>
+{% endblock %}

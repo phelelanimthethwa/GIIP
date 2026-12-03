@@ -671,6 +671,21 @@
                                         Resend email
                                         {% endif %}
                                     </button>
+                                    {% if status == 'accepted' and paper._conference_id %}
+                                        {% if paper.get('published_paper_id') %}
+                                        <a href="{{ url_for('admin_published_papers_edit', conference_id=paper._conference_id, paper_id=paper.get('published_paper_id'), return_to='submissions') }}"
+                                           class="btn btn-outline-primary btn-sm"
+                                           title="Edit published paper DOI ({{ paper.get('published_doi', '') }})">
+                                            <i class="fas fa-fingerprint"></i> Published ({{ paper.get('published_doi', 'DOI') | truncate(18, True, '…') }})
+                                        </a>
+                                        {% else %}
+                                        <a href="{{ url_for('admin_published_papers_create', conference_id=paper._conference_id, submission_id=paper._paper_id, return_to='submissions') }}"
+                                           class="btn btn-outline-success btn-sm"
+                                           title="Publish this accepted paper with a DOI number">
+                                            <i class="fas fa-book-reader"></i> Publish / DOI
+                                        </a>
+                                        {% endif %}
+                                    {% endif %}
                                     {% endif %}
                                 </div>
                             </td>

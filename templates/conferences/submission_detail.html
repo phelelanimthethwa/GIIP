@@ -75,6 +75,21 @@
         </div>
         {% endif %}
 
+        {% if paper.published_doi %}
+        <div class="detail-section" style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 1rem 1.15rem;">
+            <h3 style="color: #1d4ed8; margin-top: 0;"><i class="fas fa-book-reader"></i> Published Paper</h3>
+            <p style="margin: 0.25rem 0 0.6rem; color: #1e293b;">
+                <strong>DOI:</strong>
+                <a href="{{ paper.published_doi_url or ('https://doi.org/' ~ paper.published_doi) }}" target="_blank" rel="noopener noreferrer" style="font-family: monospace; color: #1d4ed8; font-weight: 600;">
+                    {{ paper.published_doi }}
+                </a>
+            </p>
+            <a class="btn btn-primary" href="{{ paper.published_paper_url or paper.published_doi_url or ('https://doi.org/' ~ paper.published_doi) }}" target="_blank" rel="noopener noreferrer">
+                <i class="fas fa-external-link-alt"></i> View Published Paper
+            </a>
+        </div>
+        {% endif %}
+
         {% if paper.full_paper_submitted_at %}
         <div class="detail-section">
             <h3>Full Paper</h3>

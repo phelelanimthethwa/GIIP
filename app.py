@@ -5256,8 +5256,8 @@ def admin_home_content():
         return render_template('admin/home_content.html', home_content=fallback_content)
 
 # Add to admin_required routes list in base_admin.html
-# Add this to ensure session persistence
-app.config['SESSION_COOKIE_SECURE'] = True
+# Add this to ensure session persistence (only require Secure cookie in production HTTPS)
+app.config['SESSION_COOKIE_SECURE'] = (os.environ.get('FLASK_ENV') == 'production')
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(minutes=60)
 
@@ -12326,10 +12326,13 @@ def conference_discover():
             return parsed or now
 
         conferences_sorted = dict(sorted(normalized_conferences.items(), key=_sort_key))
+        _, _papers_by_conf = _get_all_published_papers(include_admin_fields=False)
+        published_paper_counts = {cid: len(plist) for cid, plist in _papers_by_conf.items() if plist}
 
         return render_template(
             'conferences/discover.html',
             conferences=conferences_sorted,
+            published_paper_counts=published_paper_counts,
             site_design=get_site_design()
         )
     except Exception as e:
@@ -12337,6 +12340,7 @@ def conference_discover():
         flash('Error loading conferences.', 'error')
         return render_template('conferences/discover.html',
                              conferences={},
+                             published_paper_counts={},
                              site_design=get_site_design())
 
 @app.route('/conferences/<conference_id>')
@@ -12378,6 +12382,8 @@ def conference_details(conference_id):
                 if latest_submission_id and latest_submission:
                     user_submission_status = latest_submission.get('status')
 
+        published_papers = _get_published_papers_for_conference(conference_id, include_admin_fields=False)
+
         return render_template(
             'conferences/details.html',
             conference=conference,
@@ -12386,6 +12392,7 @@ def conference_details(conference_id):
             user_submission_status=(user_submission_status or '').lower(),
             conference_programme=resolve_conference_programme(conference),
             important_dates=resolve_conference_important_dates(conference),
+            published_papers=published_papers,
             site_design=get_site_design(),
         )
     except Exception as e:
@@ -14081,6 +14088,8 @@ def admin_conference_details(conference_id):
                 reg_data['_author_submission_count'] = 0
         
         session_chairs = db.reference(f'conferences/{conference_id}/session_chairs').get() or {}
+        published_papers = _get_published_papers_for_conference(conference_id, include_admin_fields=True)
+        accepted_submissions = _get_accepted_submissions_for_conference(conference_id)
 
         return render_template(
             'admin/conference_details.html',
@@ -14088,6 +14097,8 @@ def admin_conference_details(conference_id):
             conference_id=conference_id,
             registrations=conference_registrations,
             session_chairs=session_chairs,
+            published_papers=published_papers,
+            accepted_submissions=accepted_submissions,
             conference_programme_display=resolve_conference_programme(conference),
             conference_programme_is_custom=bool(
                 str(conference.get('programme') or '').strip()
@@ -15741,6 +15752,314 @@ if 'peer_review_process' not in app.view_functions:
 
 # ─────────────────────────── PUBLICATIONS ───────────────────────────
 
+def _normalize_doi(raw_doi):
+    """Normalize a DOI string into (clean_doi, doi_url). Returns (None, None) if invalid."""
+    import re
+    text = (raw_doi or '').strip()
+    if not text:
+        return None, None
+    # Strip common URL / prefix forms
+    text = re.sub(r'^https?://(?:dx\.)?doi\.org/', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'^doi:\s*', '', text, flags=re.IGNORECASE)
+    text = text.strip()
+    # Basic standard DOI syntax: 10.<registrant>/<suffix>
+    if not re.match(r'^10\.\d{4,9}/\S+$', text):
+        return None, None
+    return text, f'https://doi.org/{text}'
+
+
+def _validate_http_url(raw_url):
+    """Ensure an external URL is http:// or https:// without whitespace."""
+    url = (raw_url or '').strip()
+    if not url:
+        return ''
+    if any(ch.isspace() for ch in url):
+        return None
+    lower = url.lower()
+    if not (lower.startswith('https://') or lower.startswith('http://')):
+        return None
+    return url
+
+
+def _format_authors_display(authors, fallback=''):
+    """Return a clean comma-separated display string from structured authors."""
+    if isinstance(authors, list):
+        names = []
+        for a in authors:
+            if isinstance(a, dict):
+                n = (a.get('name') or '').strip()
+                if n:
+                    names.append(n)
+            elif isinstance(a, str) and a.strip():
+                names.append(a.strip())
+        if names:
+            return ', '.join(names)
+    elif isinstance(authors, str) and authors.strip():
+        return authors.strip()
+    return (fallback or '').strip()
+
+
+def _parse_published_paper_authors(form):
+    """Parse structured authors from form inputs (author_name[] / author_institution[])."""
+    names = form.getlist('author_name[]')
+    institutions = form.getlist('author_institution[]')
+    authors = []
+    for idx, raw_name in enumerate(names):
+        name = (raw_name or '').strip()
+        inst = (institutions[idx] if idx < len(institutions) else '') or ''
+        inst = inst.strip()
+        if name:
+            authors.append({'name': name, 'institution': inst})
+    if not authors:
+        # Fallback if a plain text field was submitted
+        plain = (form.get('authors_text') or '').strip()
+        if plain:
+            for part in plain.split(','):
+                p = part.strip()
+                if p:
+                    authors.append({'name': p, 'institution': ''})
+    return authors, _format_authors_display(authors)
+
+
+def _sanitize_published_paper(conference_id, paper_id, raw_paper, include_admin_fields=False):
+    """Normalize a published paper dict for template consumption. Never leaks admin PDF fields to public views."""
+    if not isinstance(raw_paper, dict):
+        return None
+    paper = dict(raw_paper)
+    paper['id'] = paper_id
+    paper['conference_id'] = paper.get('conference_id') or conference_id
+
+    # Normalize DOI and external URL
+    clean_doi, computed_doi_url = _normalize_doi(paper.get('doi', ''))
+    if clean_doi:
+        paper['doi'] = clean_doi
+        paper['doi_url'] = paper.get('doi_url') or computed_doi_url
+    else:
+        paper['doi'] = (paper.get('doi') or '').strip()
+        paper['doi_url'] = (paper.get('doi_url') or '').strip()
+
+    paper_url = (paper.get('paper_url') or '').strip()
+    if not paper_url:
+        paper_url = paper['doi_url']
+    paper['paper_url'] = paper_url
+
+    # Normalize authors and keywords
+    raw_authors = paper.get('authors')
+    if isinstance(raw_authors, dict):
+        raw_authors = list(raw_authors.values())
+    elif not isinstance(raw_authors, list):
+        raw_authors = []
+    paper['authors'] = raw_authors
+    paper['authors_display'] = _format_authors_display(raw_authors, paper.get('authors_display', ''))
+
+    raw_kw = paper.get('keywords')
+    if isinstance(raw_kw, str):
+        paper['keywords'] = [k.strip() for k in raw_kw.split(',') if k.strip()]
+    elif isinstance(raw_kw, list):
+        paper['keywords'] = [str(k).strip() for k in raw_kw if str(k).strip()]
+    else:
+        paper['keywords'] = []
+
+    if not include_admin_fields:
+        for admin_key in (
+            'admin_pdf_storage_path',
+            'admin_pdf_filename',
+            'admin_pdf_size',
+            'admin_pdf_uploaded_at',
+        ):
+            paper.pop(admin_key, None)
+    else:
+        paper['has_admin_pdf'] = bool((paper.get('admin_pdf_storage_path') or '').strip())
+
+    return paper
+
+
+def _get_published_papers_for_conference(conference_id, include_admin_fields=False):
+    """Fetch published papers for a single conference, sorted newest first."""
+    if not conference_id:
+        return []
+    try:
+        raw = db.reference(f'published_papers/{conference_id}').get() or {}
+        if not isinstance(raw, dict):
+            return []
+        result = []
+        for paper_id, entry in raw.items():
+            cleaned = _sanitize_published_paper(conference_id, paper_id, entry, include_admin_fields=include_admin_fields)
+            if cleaned:
+                result.append(cleaned)
+        result.sort(
+            key=lambda p: (p.get('published_date') or '', p.get('created_at') or ''),
+            reverse=True,
+        )
+        return result
+    except Exception as e:
+        print(f'Error fetching published papers for {conference_id}: {e}')
+        return []
+
+
+def _get_all_published_papers(include_admin_fields=False):
+    """Return (flat_list, by_conference_dict) of all published papers."""
+    try:
+        tree = db.reference('published_papers').get() or {}
+        if not isinstance(tree, dict):
+            return [], {}
+        flat = []
+        by_conf = {}
+        for conference_id, conf_papers in tree.items():
+            if not isinstance(conf_papers, dict):
+                continue
+            conf_list = []
+            for paper_id, entry in conf_papers.items():
+                cleaned = _sanitize_published_paper(
+                    conference_id, paper_id, entry, include_admin_fields=include_admin_fields
+                )
+                if cleaned:
+                    conf_list.append(cleaned)
+                    flat.append(cleaned)
+            conf_list.sort(
+                key=lambda p: (p.get('published_date') or '', p.get('created_at') or ''),
+                reverse=True,
+            )
+            if conf_list:
+                by_conf[conference_id] = conf_list
+        flat.sort(
+            key=lambda p: (str(p.get('year') or ''), p.get('published_date') or '', p.get('created_at') or ''),
+            reverse=True,
+        )
+        return flat, by_conf
+    except Exception as e:
+        print(f'Error fetching all published papers: {e}')
+        return [], {}
+
+
+def _get_accepted_submissions_for_conference(conference_id):
+    """Return accepted (non-deleted) paper submissions for a conference for admin import."""
+    if not conference_id:
+        return []
+    try:
+        raw = db.reference(f'conferences/{conference_id}/paper_submissions').get() or {}
+        if not isinstance(raw, dict):
+            return []
+        accepted = []
+        for sub_id, sub in raw.items():
+            if not isinstance(sub, dict):
+                continue
+            if sub.get('is_deleted'):
+                continue
+            if (sub.get('status') or '').strip().lower() != 'accepted':
+                continue
+            raw_authors = sub.get('authors') or []
+            if isinstance(raw_authors, dict):
+                raw_authors = list(raw_authors.values())
+            norm_authors = []
+            for a in raw_authors:
+                if isinstance(a, dict):
+                    n = (a.get('name') or '').strip()
+                    inst = (a.get('institution') or '').strip()
+                    if n:
+                        norm_authors.append({'name': n, 'institution': inst})
+                elif isinstance(a, str) and a.strip():
+                    norm_authors.append({'name': a.strip(), 'institution': ''})
+            raw_kw = sub.get('keywords') or []
+            if isinstance(raw_kw, str):
+                kw_list = [k.strip() for k in raw_kw.split(',') if k.strip()]
+            elif isinstance(raw_kw, list):
+                kw_list = [str(k).strip() for k in raw_kw if str(k).strip()]
+            else:
+                kw_list = []
+            accepted.append({
+                'paper_id': sub_id,
+                'paper_title': (sub.get('paper_title') or sub.get('title') or '').strip() or 'Untitled',
+                'authors': norm_authors,
+                'authors_display': _format_authors_display(norm_authors, sub.get('user_email', '')),
+                'paper_abstract': (sub.get('paper_abstract') or '').strip(),
+                'keywords': kw_list,
+                'research_area': (sub.get('research_area') or '').strip(),
+                'presentation_type': (sub.get('presentation_type') or '').strip(),
+                'submitted_at': sub.get('submitted_at') or '',
+                'published_paper_id': (sub.get('published_paper_id') or '').strip(),
+                'published_doi': (sub.get('published_doi') or '').strip(),
+            })
+        accepted.sort(key=lambda s: s.get('submitted_at') or '', reverse=True)
+        return accepted
+    except Exception as e:
+        print(f'Error fetching accepted submissions for {conference_id}: {e}')
+        return []
+
+
+def _sync_submission_publication_meta(conference_id, submission_id, paper_id=None, doi='', doi_url='', paper_url=''):
+    """Attach or clear published paper DOI metadata on a linked accepted submission."""
+    if not conference_id or not submission_id:
+        return
+    try:
+        sub_ref = db.reference(f'conferences/{conference_id}/paper_submissions/{submission_id}')
+        if not sub_ref.get():
+            return
+        if paper_id and doi:
+            sub_ref.update({
+                'published_paper_id': paper_id,
+                'published_doi': doi,
+                'published_doi_url': doi_url,
+                'published_paper_url': paper_url or doi_url,
+                'published_updated_at': datetime.utcnow().isoformat(),
+            })
+        else:
+            sub_ref.update({
+                'published_paper_id': None,
+                'published_doi': None,
+                'published_doi_url': None,
+                'published_paper_url': None,
+                'published_updated_at': None,
+            })
+    except Exception as e:
+        print(f'Error syncing submission publication metadata ({conference_id}/{submission_id}): {e}')
+
+
+def _upload_admin_published_paper_pdf(file_obj, conference_id, paper_id):
+    """Upload an optional admin-only PDF for a published paper (NOT made public)."""
+    if not file_obj or not getattr(file_obj, 'filename', ''):
+        return None, None
+    original_name = secure_filename(file_obj.filename)
+    if not original_name.lower().endswith('.pdf'):
+        return None, 'Only PDF files (.pdf) are allowed for the optional paper archive.'
+    data = file_obj.read()
+    if not data:
+        return None, 'Uploaded PDF file is empty.'
+    max_bytes = 25 * 1024 * 1024  # 25 MB
+    if len(data) > max_bytes:
+        return None, 'PDF file exceeds the 25 MB limit.'
+    try:
+        bucket = storage.bucket()
+        unique_name = f"{uuid.uuid4().hex[:8]}_{original_name}"
+        storage_path = f"published_papers_admin/{conference_id}/{paper_id}/{unique_name}"
+        blob = bucket.blob(storage_path)
+        blob.upload_from_string(data, content_type='application/pdf')
+        # Intentionally NOT calling blob.make_public() so only admin routes can access this PDF.
+        return {
+            'admin_pdf_storage_path': storage_path,
+            'admin_pdf_filename': original_name,
+            'admin_pdf_size': len(data),
+            'admin_pdf_uploaded_at': datetime.utcnow().isoformat(),
+        }, None
+    except Exception as e:
+        print(f'Error uploading admin published paper PDF: {e}')
+        return None, f'Failed to upload PDF to storage: {str(e)}'
+
+
+def _delete_admin_published_paper_pdf(storage_path):
+    """Best-effort delete of an admin-only published paper PDF blob."""
+    path = (storage_path or '').strip()
+    if not path:
+        return
+    try:
+        bucket = storage.bucket()
+        blob = bucket.blob(path)
+        if blob.exists():
+            blob.delete()
+    except Exception as e:
+        print(f'Error deleting admin published paper PDF ({path}): {e}')
+
+
 def _get_publications_list():
     """Return publications as a flat list with 'id' injected, sorted newest first."""
     try:
@@ -15759,7 +16078,8 @@ def _get_publications_list():
 
 @app.route('/publications')
 def publications():
-    """Public-facing publications listing page."""
+    """Public-facing publications listing page (published papers with DOIs + external collections)."""
+    from werkzeug.exceptions import HTTPException
     try:
         # Respect admin visibility toggle (default visible)
         visible = db.reference('publications_settings/visible').get()
@@ -15767,15 +16087,42 @@ def publications():
             from flask import abort
             abort(404)
         pubs = _get_publications_list()
+        published_papers, papers_by_conf = _get_all_published_papers(include_admin_fields=False)
+        conferences = get_all_conferences() or {}
+
+        # Build conference groups for easy browsing/filtering
+        conference_groups = []
+        for cid, plist in papers_by_conf.items():
+            conf_info = (conferences.get(cid) or {}).get('basic_info', {})
+            conf_name = conf_info.get('name') or (plist[0].get('conference_name') if plist else cid)
+            conf_year = str(conf_info.get('year') or (plist[0].get('year') if plist else '') or '')
+            conference_groups.append({
+                'conference_id': cid,
+                'conference_name': conf_name,
+                'year': conf_year,
+                'papers': plist,
+                'count': len(plist),
+            })
+        conference_groups.sort(key=lambda g: (g['year'], g['conference_name']), reverse=True)
+
+        selected_conference = request.args.get('conference', '').strip()
         site_design = get_site_design()
         return render_template('user/publications.html',
                                publications=pubs,
+                               published_papers=published_papers,
+                               conference_groups=conference_groups,
+                               selected_conference=selected_conference,
                                site_design=site_design)
+    except HTTPException:
+        raise
     except Exception as e:
         print(f'Error loading publications page: {e}')
         flash('Unable to load publications at this time.', 'error')
         return render_template('user/publications.html',
                                publications=[],
+                               published_papers=[],
+                               conference_groups=[],
+                               selected_conference='',
                                site_design=get_site_design())
 
 
@@ -15795,9 +16142,429 @@ def _require_admin(fn):
 @login_required
 @_require_admin
 def admin_publications():
-    """Admin: list all publications."""
+    """Admin: list all published papers and external publication collections."""
     pubs = _get_publications_list()
-    return render_template('admin/publications.html', publications=pubs)
+    published_papers, _ = _get_all_published_papers(include_admin_fields=True)
+    conferences = get_all_conferences() or {}
+    return render_template(
+        'admin/publications.html',
+        publications=pubs,
+        published_papers=published_papers,
+        conferences=conferences,
+    )
+
+
+@app.route('/admin/api/conferences/<conference_id>/accepted-submissions', methods=['GET'])
+@login_required
+@_require_admin
+def admin_api_conference_accepted_submissions(conference_id):
+    """Admin JSON API: return accepted submissions for a conference to prefill published paper form."""
+    accepted = _get_accepted_submissions_for_conference(conference_id)
+    return jsonify({'success': True, 'submissions': accepted})
+
+
+@app.route('/admin/published-papers/create', methods=['GET', 'POST'])
+@login_required
+@_require_admin
+def admin_published_papers_create():
+    """Admin: publish a conference paper with DOI (manual entry or imported from accepted submission)."""
+    conferences = get_all_conferences() or {}
+    preselect_conf = request.args.get('conference_id', '').strip()
+    preselect_sub = request.args.get('submission_id', '').strip()
+    return_to = request.args.get('return_to', '').strip()
+
+    if request.method == 'POST':
+        conference_id = request.form.get('conference_id', '').strip()
+        submission_id = request.form.get('submission_id', '').strip()
+        title = request.form.get('title', '').strip()
+        abstract = request.form.get('abstract', '').strip()
+        keywords_raw = request.form.get('keywords', '').strip()
+        research_area = request.form.get('research_area', '').strip()
+        presentation_type = request.form.get('presentation_type', '').strip()
+        year = request.form.get('year', '').strip()
+        pages = request.form.get('pages', '').strip()
+        volume_issue = request.form.get('volume_issue', '').strip()
+        published_date = request.form.get('published_date', '').strip()
+        doi_raw = request.form.get('doi', '').strip()
+        paper_url_raw = request.form.get('paper_url', '').strip()
+        return_to = request.form.get('return_to', '').strip()
+
+        authors, authors_display = _parse_published_paper_authors(request.form)
+        keywords = [k.strip() for k in keywords_raw.split(',') if k.strip()]
+
+        draft = {
+            'conference_id': conference_id,
+            'submission_id': submission_id,
+            'title': title,
+            'authors': authors,
+            'authors_display': authors_display,
+            'abstract': abstract,
+            'keywords': keywords,
+            'research_area': research_area,
+            'presentation_type': presentation_type,
+            'year': year,
+            'pages': pages,
+            'volume_issue': volume_issue,
+            'published_date': published_date,
+            'doi': doi_raw,
+            'paper_url': paper_url_raw,
+        }
+
+        if not conference_id or conference_id not in conferences:
+            flash('Please select a valid conference.', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=False,
+                                   conferences=conferences, preselect_conf=conference_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+
+        if not title:
+            flash('Paper title is required.', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=False,
+                                   conferences=conferences, preselect_conf=conference_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+
+        if not authors:
+            flash('Please enter at least one author.', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=False,
+                                   conferences=conferences, preselect_conf=conference_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+
+        clean_doi, doi_url = _normalize_doi(doi_raw)
+        if not clean_doi:
+            flash('Please enter a valid DOI number (e.g., 10.1234/giir.2026.001 or https://doi.org/10.1234/...).', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=False,
+                                   conferences=conferences, preselect_conf=conference_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+
+        validated_url = _validate_http_url(paper_url_raw)
+        if paper_url_raw and validated_url is None:
+            flash('Paper URL must start with http:// or https:// and contain no spaces.', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=False,
+                                   conferences=conferences, preselect_conf=conference_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+        final_paper_url = validated_url or doi_url
+
+        conf_data = conferences.get(conference_id, {})
+        conf_name = conf_data.get('basic_info', {}).get('name', conference_id)
+        if not year:
+            year = str(conf_data.get('basic_info', {}).get('year', '') or '')
+
+        now_iso = datetime.utcnow().isoformat()
+        paper_record = {
+            'conference_id': conference_id,
+            'conference_name': conf_name,
+            'submission_id': submission_id,
+            'title': title,
+            'authors': authors,
+            'authors_display': authors_display,
+            'abstract': abstract,
+            'keywords': keywords,
+            'research_area': research_area,
+            'presentation_type': presentation_type,
+            'year': year,
+            'pages': pages,
+            'volume_issue': volume_issue,
+            'published_date': published_date,
+            'doi': clean_doi,
+            'doi_url': doi_url,
+            'paper_url': final_paper_url,
+            'created_at': now_iso,
+            'updated_at': now_iso,
+        }
+
+        try:
+            new_ref = db.reference(f'published_papers/{conference_id}').push(paper_record)
+            new_paper_id = new_ref.key
+
+            # Optional admin-only PDF upload
+            pdf_file = request.files.get('admin_pdf')
+            if pdf_file and pdf_file.filename:
+                pdf_meta, pdf_err = _upload_admin_published_paper_pdf(pdf_file, conference_id, new_paper_id)
+                if pdf_err:
+                    new_ref.delete()
+                    flash(pdf_err, 'danger')
+                    return render_template('admin/published_paper_form.html', paper=draft, is_edit=False,
+                                           conferences=conferences, preselect_conf=conference_id,
+                                           preselect_sub=submission_id, return_to=return_to)
+                if pdf_meta:
+                    new_ref.update(pdf_meta)
+
+            if submission_id:
+                _sync_submission_publication_meta(
+                    conference_id, submission_id, new_paper_id, clean_doi, doi_url, final_paper_url
+                )
+
+            flash('Published paper added successfully.', 'success')
+            if return_to == 'conference':
+                return redirect(url_for('admin_conference_details', conference_id=conference_id) + '#published-papers')
+            if return_to == 'submissions':
+                return redirect(url_for('admin_submissions'))
+            return redirect(url_for('admin_publications'))
+        except Exception as e:
+            print(f'Error creating published paper: {e}')
+            flash(f'Error saving published paper: {str(e)}', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=False,
+                                   conferences=conferences, preselect_conf=conference_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+
+    # GET: optional prefill from accepted submission
+    prefill = None
+    if preselect_conf and preselect_sub:
+        accepted = _get_accepted_submissions_for_conference(preselect_conf)
+        match = next((s for s in accepted if s['paper_id'] == preselect_sub), None)
+        if match:
+            conf_year = str((conferences.get(preselect_conf) or {}).get('basic_info', {}).get('year', '') or '')
+            prefill = {
+                'conference_id': preselect_conf,
+                'submission_id': preselect_sub,
+                'title': match['paper_title'],
+                'authors': match['authors'],
+                'authors_display': match['authors_display'],
+                'abstract': match['paper_abstract'],
+                'keywords': match['keywords'],
+                'research_area': match['research_area'],
+                'presentation_type': match['presentation_type'],
+                'year': conf_year,
+                'doi': match.get('published_doi', ''),
+            }
+
+    return render_template(
+        'admin/published_paper_form.html',
+        paper=prefill,
+        is_edit=False,
+        conferences=conferences,
+        preselect_conf=preselect_conf,
+        preselect_sub=preselect_sub,
+        return_to=return_to,
+    )
+
+
+@app.route('/admin/published-papers/<conference_id>/<paper_id>/edit', methods=['GET', 'POST'])
+@login_required
+@_require_admin
+def admin_published_papers_edit(conference_id, paper_id):
+    """Admin: edit an existing published paper and its DOI / optional admin PDF."""
+    conferences = get_all_conferences() or {}
+    return_to = request.args.get('return_to', '').strip()
+
+    paper_ref = db.reference(f'published_papers/{conference_id}/{paper_id}')
+    existing = paper_ref.get()
+    if not existing:
+        flash('Published paper not found.', 'danger')
+        return redirect(url_for('admin_publications'))
+
+    paper_data = _sanitize_published_paper(conference_id, paper_id, existing, include_admin_fields=True)
+
+    if request.method == 'POST':
+        new_conf_id = request.form.get('conference_id', '').strip()
+        submission_id = request.form.get('submission_id', '').strip()
+        title = request.form.get('title', '').strip()
+        abstract = request.form.get('abstract', '').strip()
+        keywords_raw = request.form.get('keywords', '').strip()
+        research_area = request.form.get('research_area', '').strip()
+        presentation_type = request.form.get('presentation_type', '').strip()
+        year = request.form.get('year', '').strip()
+        pages = request.form.get('pages', '').strip()
+        volume_issue = request.form.get('volume_issue', '').strip()
+        published_date = request.form.get('published_date', '').strip()
+        doi_raw = request.form.get('doi', '').strip()
+        paper_url_raw = request.form.get('paper_url', '').strip()
+        remove_pdf = request.form.get('remove_admin_pdf') == '1'
+        return_to = request.form.get('return_to', '').strip()
+
+        authors, authors_display = _parse_published_paper_authors(request.form)
+        keywords = [k.strip() for k in keywords_raw.split(',') if k.strip()]
+
+        draft = dict(paper_data)
+        draft.update({
+            'conference_id': new_conf_id,
+            'submission_id': submission_id,
+            'title': title,
+            'authors': authors,
+            'authors_display': authors_display,
+            'abstract': abstract,
+            'keywords': keywords,
+            'research_area': research_area,
+            'presentation_type': presentation_type,
+            'year': year,
+            'pages': pages,
+            'volume_issue': volume_issue,
+            'published_date': published_date,
+            'doi': doi_raw,
+            'paper_url': paper_url_raw,
+        })
+
+        if not new_conf_id or new_conf_id not in conferences:
+            flash('Please select a valid conference.', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=True,
+                                   conferences=conferences, preselect_conf=new_conf_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+        if not title:
+            flash('Paper title is required.', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=True,
+                                   conferences=conferences, preselect_conf=new_conf_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+        if not authors:
+            flash('Please enter at least one author.', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=True,
+                                   conferences=conferences, preselect_conf=new_conf_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+
+        clean_doi, doi_url = _normalize_doi(doi_raw)
+        if not clean_doi:
+            flash('Please enter a valid DOI number (e.g., 10.1234/giir.2026.001).', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=True,
+                                   conferences=conferences, preselect_conf=new_conf_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+
+        validated_url = _validate_http_url(paper_url_raw)
+        if paper_url_raw and validated_url is None:
+            flash('Paper URL must start with http:// or https:// and contain no spaces.', 'danger')
+            return render_template('admin/published_paper_form.html', paper=draft, is_edit=True,
+                                   conferences=conferences, preselect_conf=new_conf_id,
+                                   preselect_sub=submission_id, return_to=return_to)
+        final_paper_url = validated_url or doi_url
+
+        conf_data = conferences.get(new_conf_id, {})
+        conf_name = conf_data.get('basic_info', {}).get('name', new_conf_id)
+        if not year:
+            year = str(conf_data.get('basic_info', {}).get('year', '') or '')
+
+        updated = {
+            'conference_id': new_conf_id,
+            'conference_name': conf_name,
+            'submission_id': submission_id,
+            'title': title,
+            'authors': authors,
+            'authors_display': authors_display,
+            'abstract': abstract,
+            'keywords': keywords,
+            'research_area': research_area,
+            'presentation_type': presentation_type,
+            'year': year,
+            'pages': pages,
+            'volume_issue': volume_issue,
+            'published_date': published_date,
+            'doi': clean_doi,
+            'doi_url': doi_url,
+            'paper_url': final_paper_url,
+            'created_at': existing.get('created_at') or datetime.utcnow().isoformat(),
+            'updated_at': datetime.utcnow().isoformat(),
+            'admin_pdf_storage_path': existing.get('admin_pdf_storage_path') or '',
+            'admin_pdf_filename': existing.get('admin_pdf_filename') or '',
+            'admin_pdf_size': existing.get('admin_pdf_size') or 0,
+            'admin_pdf_uploaded_at': existing.get('admin_pdf_uploaded_at') or '',
+        }
+
+        old_pdf_path = existing.get('admin_pdf_storage_path') or ''
+        pdf_file = request.files.get('admin_pdf')
+
+        if pdf_file and pdf_file.filename:
+            pdf_meta, pdf_err = _upload_admin_published_paper_pdf(pdf_file, new_conf_id, paper_id)
+            if pdf_err:
+                flash(pdf_err, 'danger')
+                return render_template('admin/published_paper_form.html', paper=draft, is_edit=True,
+                                       conferences=conferences, preselect_conf=new_conf_id,
+                                       preselect_sub=submission_id, return_to=return_to)
+            updated.update(pdf_meta)
+            if old_pdf_path and old_pdf_path != pdf_meta.get('admin_pdf_storage_path'):
+                _delete_admin_published_paper_pdf(old_pdf_path)
+        elif remove_pdf and old_pdf_path:
+            _delete_admin_published_paper_pdf(old_pdf_path)
+            updated['admin_pdf_storage_path'] = ''
+            updated['admin_pdf_filename'] = ''
+            updated['admin_pdf_size'] = 0
+            updated['admin_pdf_uploaded_at'] = ''
+
+        try:
+            old_sub_id = (existing.get('submission_id') or '').strip()
+            if new_conf_id != conference_id:
+                db.reference(f'published_papers/{new_conf_id}/{paper_id}').set(updated)
+                paper_ref.delete()
+                if old_sub_id:
+                    _sync_submission_publication_meta(conference_id, old_sub_id, None)
+            else:
+                paper_ref.update(updated)
+                if old_sub_id and old_sub_id != submission_id:
+                    _sync_submission_publication_meta(conference_id, old_sub_id, None)
+
+            if submission_id:
+                _sync_submission_publication_meta(
+                    new_conf_id, submission_id, paper_id, clean_doi, doi_url, final_paper_url
+                )
+
+            flash('Published paper updated successfully.', 'success')
+            if return_to == 'conference':
+                return redirect(url_for('admin_conference_details', conference_id=new_conf_id) + '#published-papers')
+            if return_to == 'submissions':
+                return redirect(url_for('admin_submissions'))
+            return redirect(url_for('admin_publications'))
+        except Exception as e:
+            print(f'Error updating published paper: {e}')
+            flash(f'Error updating published paper: {str(e)}', 'danger')
+
+    return render_template(
+        'admin/published_paper_form.html',
+        paper=paper_data,
+        is_edit=True,
+        conferences=conferences,
+        preselect_conf=conference_id,
+        preselect_sub=paper_data.get('submission_id', ''),
+        return_to=return_to,
+    )
+
+
+@app.route('/admin/published-papers/<conference_id>/<paper_id>/delete', methods=['POST'])
+@login_required
+@_require_admin
+def admin_published_papers_delete(conference_id, paper_id):
+    """Admin: delete a published paper and its optional admin-only PDF."""
+    return_to = request.form.get('return_to', '').strip()
+    try:
+        paper_ref = db.reference(f'published_papers/{conference_id}/{paper_id}')
+        existing = paper_ref.get() or {}
+        if existing.get('admin_pdf_storage_path'):
+            _delete_admin_published_paper_pdf(existing.get('admin_pdf_storage_path'))
+        if existing.get('submission_id'):
+            _sync_submission_publication_meta(conference_id, existing.get('submission_id'), None)
+        paper_ref.delete()
+        flash('Published paper deleted.', 'success')
+    except Exception as e:
+        print(f'Error deleting published paper: {e}')
+        flash(f'Error deleting published paper: {str(e)}', 'danger')
+
+    if return_to == 'conference':
+        return redirect(url_for('admin_conference_details', conference_id=conference_id) + '#published-papers')
+    return redirect(url_for('admin_publications'))
+
+
+@app.route('/admin/published-papers/<conference_id>/<paper_id>/pdf', methods=['GET'])
+@login_required
+@_require_admin
+def admin_published_paper_pdf(conference_id, paper_id):
+    """Admin-only route to view/download the optional archived PDF of a published paper."""
+    try:
+        existing = db.reference(f'published_papers/{conference_id}/{paper_id}').get() or {}
+        storage_path = (existing.get('admin_pdf_storage_path') or '').strip()
+        if not storage_path:
+            flash('No archived PDF is attached to this published paper.', 'warning')
+            return redirect(url_for('admin_publications'))
+        bucket = storage.bucket()
+        blob = bucket.blob(storage_path)
+        if not blob.exists():
+            flash('Archived PDF could not be found in storage.', 'danger')
+            return redirect(url_for('admin_publications'))
+        pdf_bytes = blob.download_as_bytes()
+        filename = existing.get('admin_pdf_filename') or f'{paper_id}.pdf'
+        return send_file(
+            BytesIO(pdf_bytes),
+            mimetype='application/pdf',
+            as_attachment=False,
+            download_name=filename,
+        )
+    except Exception as e:
+        print(f'Error serving admin published paper PDF: {e}')
+        flash(f'Error loading PDF: {str(e)}', 'danger')
+        return redirect(url_for('admin_publications'))
 
 
 @app.route('/admin/publications/create', methods=['GET', 'POST'])
