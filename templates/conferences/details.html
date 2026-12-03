@@ -357,7 +357,10 @@
                 <div class="pub-papers-header">
                     <div>
                         <h2><i class="fas fa-book-reader"></i> Published Papers ({{ published_papers|length }})</h2>
-                        <p class="text-muted small mb-0">Peer-reviewed papers published from this conference with DOI references.</p>
+                        <p class="text-muted small mb-0">
+                            Peer-reviewed papers published from this conference with DOI references.
+                            <a href="{{ url_for('conference_publications', conference_id=conference_id) }}" style="color: var(--primary-color); font-weight: 600; margin-left: 0.35rem; text-decoration: none;">Open proceedings index &rarr;</a>
+                        </p>
                     </div>
                     {% if published_papers|length > 3 %}
                     <div class="conf-pub-search-wrap">

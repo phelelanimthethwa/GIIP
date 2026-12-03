@@ -1,0 +1,1309 @@
+{% extends "base.html" %}
+
+{% block title %}{{ proceedings.name }} — Publications — GIIR{% endblock %}
+{% block meta_description %}Published papers, authors, publication year, page numbers, abstracts, and DOI links from {{ proceedings.name }}.{% endblock %}
+
+{% block content %}
+<div class="proc-page">
+    <div class="proc-shell">
+
+        <!-- ═══════════════════ BREADCRUMB ═══════════════════ -->
+        <nav class="proc-breadcrumb" aria-label="Breadcrumb">
+            <a href="{{ url_for('publications') }}">Publications</a>
+            <span class="proc-crumb-sep" aria-hidden="true">›</span>
+            <span aria-current="page">{{ proceedings.name }}</span>
+        </nav>
+
+        <!-- ═══════════════════ PROCEEDINGS HEADER ═══════════════════ -->
+        <header class="proc-header">
+            <div class="proc-header-main">
+                <p class="proc-eyebrow">
+                    Conference Proceedings{% if proceedings.year %} · {{ proceedings.year }}{% endif %}
+                </p>
+                <h1 class="proc-title">{{ proceedings.name }}</h1>
+
+                <div class="proc-header-meta">
+                    {% if proceedings.start_date %}
+                    <span class="proc-meta-item">
+                        {{ proceedings.start_date|format_date }}{% if proceedings.end_date and proceedings.end_date != proceedings.start_date %} – {{ proceedings.end_date|format_date }}{% endif %}
+                    </span>
+                    {% endif %}
+                    {% if proceedings.location %}
+                    <span class="proc-dot" aria-hidden="true">·</span>
+                    <span class="proc-meta-item">{{ proceedings.location }}</span>
+                    {% endif %}
+                    {% if proceedings.conference_code %}
+                    <span class="proc-dot" aria-hidden="true">·</span>
+                    <span class="proc-meta-item proc-mono">{{ proceedings.conference_code }}</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="proc-header-actions">
+                <button type="button" class="proc-ghost-btn" id="copyPersistentLinkBtn" onclick="copyPersistentLink(this)">
+                    <svg class="proc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                    </svg>
+                    <span>Copy persistent link</span>
+                </button>
+                {% if proceedings.has_conference_page %}
+                <a href="{{ url_for('conference_details', conference_id=proceedings.conference_id) }}" class="proc-ghost-btn">
+                    <span>Conference page</span>
+                    <svg class="proc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                        <polyline points="12 5 19 12 12 19"></polyline>
+                    </svg>
+                </a>
+                {% endif %}
+            </div>
+        </header>
+
+        <!-- External proceedings portal banner (if attached in admin Publications) -->
+        {% if proceedings.collections %}
+        <div class="proc-portals-strip">
+            {% for col in proceedings.collections %}
+            <div class="proc-portal-row">
+                <div class="proc-portal-info">
+                    <span class="proc-portal-label">Proceedings portal</span>
+                    <span class="proc-portal-text">
+                        {{ col.title or col.conference_name }}
+                        {% if col.description %} — {{ col.description }}{% endif %}
+                    </span>
+                </div>
+                <a href="{{ col.external_url }}" target="_blank" rel="noopener noreferrer" class="proc-portal-link">
+                    <span class="proc-mono">{{ col.external_url | truncate(46, True, '…') }}</span>
+                    <svg class="proc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="7" y1="17" x2="17" y2="7"></line>
+                        <polyline points="7 7 17 7 17 17"></polyline>
+                    </svg>
+                </a>
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <!-- ═══════════════════ MAIN IEEE XPLORE-STYLE WORKSPACE ═══════════════════ -->
+        {% if papers %}
+        <div class="proc-layout">
+
+            <!-- Left Facet Sidebar -->
+            <aside class="proc-sidebar" aria-label="Filter papers">
+                <div class="proc-sidebar-block">
+                    <label for="procSearch" class="proc-filter-label">Search within results</label>
+                    <div class="proc-search-wrap">
+                        <svg class="proc-icon proc-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="11" cy="11" r="7"></circle>
+                            <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+                        </svg>
+                        <input type="search" id="procSearch" class="proc-input" placeholder="Title, author, or DOI">
+                    </div>
+                </div>
+
+                {% if author_facets %}
+                <details class="proc-facet" open>
+                    <summary class="proc-facet-summary">
+                        <span>Author</span>
+                        <svg class="proc-icon proc-facet-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </summary>
+                    <ul class="proc-facet-list">
+                        {% for author_name, cnt in author_facets[:15] %}
+                        <li>
+                            <label class="proc-facet-option">
+                                <input type="checkbox" class="facet-author" value="{{ author_name|lower }}">
+                                <span class="proc-facet-name">{{ author_name }}</span>
+                                <span class="proc-facet-count proc-mono">{{ cnt }}</span>
+                            </label>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </details>
+                {% endif %}
+
+                {% if affiliation_facets %}
+                <details class="proc-facet" open>
+                    <summary class="proc-facet-summary">
+                        <span>Affiliation</span>
+                        <svg class="proc-icon proc-facet-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </summary>
+                    <ul class="proc-facet-list">
+                        {% for affil_name, cnt in affiliation_facets[:15] %}
+                        <li>
+                            <label class="proc-facet-option">
+                                <input type="checkbox" class="facet-affil" value="{{ affil_name|lower }}">
+                                <span class="proc-facet-name">{{ affil_name }}</span>
+                                <span class="proc-facet-count proc-mono">{{ cnt }}</span>
+                            </label>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </details>
+                {% endif %}
+
+                {% if area_facets %}
+                <details class="proc-facet">
+                    <summary class="proc-facet-summary">
+                        <span>Topic</span>
+                        <svg class="proc-icon proc-facet-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </summary>
+                    <ul class="proc-facet-list">
+                        {% for area_raw, cnt in area_facets %}
+                        <li>
+                            <label class="proc-facet-option">
+                                <input type="checkbox" class="facet-area" value="{{ area_raw|lower }}">
+                                <span class="proc-facet-name">{{ area_raw|replace('_', ' ')|capitalize }}</span>
+                                <span class="proc-facet-count proc-mono">{{ cnt }}</span>
+                            </label>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </details>
+                {% endif %}
+
+                <button type="button" id="procClearFilters" class="proc-clear-btn" style="display:none;">Clear all filters</button>
+            </aside>
+
+            <!-- Right Main Papers Column -->
+            <main class="proc-main">
+                <!-- Results Toolbar -->
+                <div class="proc-controls-bar">
+                    <div class="proc-showing" id="procShowingText">
+                        Showing <span class="proc-mono">1–{{ papers|length }}</span> of <span class="proc-mono">{{ papers|length }}</span>
+                    </div>
+
+                    <div class="proc-controls-right">
+                        <div class="proc-inline-control">
+                            <label for="procSort">Sort by</label>
+                            <select id="procSort" class="proc-select">
+                                <option value="sequence">Sequence</option>
+                                <option value="title_asc">Title (A–Z)</option>
+                                <option value="title_desc">Title (Z–A)</option>
+                            </select>
+                        </div>
+
+                        <div class="proc-inline-control">
+                            <label for="procPerPage">Per page</label>
+                            <select id="procPerPage" class="proc-select">
+                                <option value="25" selected>25</option>
+                                <option value="50">50</option>
+                                <option value="9999">All</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Papers List -->
+                <ol class="proc-results-list" id="procResultsList">
+                    {% for paper in papers %}
+                    <li class="proc-item"
+                        data-seq="{{ loop.index0 }}"
+                        data-title="{{ paper.title|lower }}"
+                        data-search="{{ (paper.title ~ ' ' ~ paper.authors_display ~ ' ' ~ paper.doi ~ ' ' ~ paper.research_area ~ ' ' ~ (paper.keywords|join(' ')) ~ ' ' ~ paper.volume_issue ~ ' ' ~ paper.abstract)|lower }}"
+                        data-authors="{{ (paper._author_names|join('||'))|lower }}"
+                        data-affils="{{ (paper._affil_names|join('||'))|lower }}"
+                        data-area="{{ (paper.research_area or '')|lower }}">
+
+                        <h2 class="proc-item-title">
+                            <a href="{{ paper.paper_url }}" target="_blank" rel="noopener noreferrer">{{ paper.title }}</a>
+                        </h2>
+
+                        <!-- Semicolon-separated authors (IEEE Xplore style) -->
+                        {% if paper.authors %}
+                        <p class="proc-item-authors">
+                            {% for author in paper.authors %}
+                                <span class="proc-author" {% if author is mapping and author.institution %}title="{{ author.institution }}"{% endif %}>{{ author.name if author is mapping else author }}</span>{% if not loop.last %}<span class="proc-author-semi">; </span>{% endif %}
+                            {% endfor %}
+                        </p>
+                        {% elif paper.authors_display %}
+                        <p class="proc-item-authors">{{ paper.authors_display }}</p>
+                        {% endif %}
+
+                        <!-- Publication Year, Page(s), DOI -->
+                        <div class="proc-item-meta">
+                            <span>Publication Year: <strong class="proc-mono">{{ paper.year or proceedings.year or '—' }}</strong></span>
+                            {% if paper.pages %}
+                            <span class="proc-meta-sep" aria-hidden="true">,</span>
+                            <span>Page(s): <strong class="proc-mono">{{ paper.pages }}</strong></span>
+                            {% endif %}
+                            {% if paper.volume_issue %}
+                            <span class="proc-dot" aria-hidden="true">·</span>
+                            <span>{{ paper.volume_issue }}</span>
+                            {% endif %}
+                            {% if paper.research_area %}
+                            <span class="proc-dot" aria-hidden="true">·</span>
+                            <span>{{ paper.research_area|replace('_', ' ')|capitalize }}</span>
+                            {% endif %}
+                        </div>
+
+                        <!-- DOI + Abstract Dropdown Row -->
+                        <div class="proc-item-bar">
+                            <div class="proc-item-bar-left">
+                                {% if paper.abstract %}
+                                <details class="proc-abstract">
+                                    <summary class="proc-abstract-trigger">
+                                        <svg class="proc-icon proc-abstract-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <polyline points="9 18 15 12 9 6"></polyline>
+                                        </svg>
+                                        <span>Abstract</span>
+                                    </summary>
+                                    <div class="proc-abstract-content">
+                                        <p>{{ paper.abstract }}</p>
+                                        {% if paper.authors %}
+                                        {% set affils = [] %}
+                                        {% for a in paper.authors %}
+                                            {% if a is mapping and a.institution and a.institution not in affils %}
+                                                {% set _ = affils.append(a.institution) %}
+                                            {% endif %}
+                                        {% endfor %}
+                                        {% if affils %}
+                                        <p class="proc-abstract-affils"><strong>Affiliations:</strong> {{ affils|join('; ') }}</p>
+                                        {% endif %}
+                                        {% endif %}
+                                        {% if paper.keywords %}
+                                        <div class="proc-keywords">
+                                            {% for kw in paper.keywords %}
+                                            <span class="proc-keyword">{{ kw }}</span>
+                                            {% endfor %}
+                                        </div>
+                                        {% endif %}
+                                    </div>
+                                </details>
+                                {% else %}
+                                <span class="proc-no-abstract">No abstract available</span>
+                                {% endif %}
+                            </div>
+
+                            <div class="proc-item-bar-right">
+                                <span class="proc-doi-wrap">
+                                    <span class="proc-doi-tag">DOI</span>
+                                    <a href="{{ paper.doi_url }}" target="_blank" rel="noopener noreferrer" class="proc-doi-link proc-mono">{{ paper.doi }}</a>
+                                    <button type="button" class="proc-copy-btn" data-doi="{{ paper.doi }}" onclick="copyPaperDoi(this)" aria-label="Copy DOI {{ paper.doi }}">
+                                        <svg class="proc-icon proc-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                        </svg>
+                                        <span>Copy</span>
+                                    </button>
+                                </span>
+
+                                <a href="{{ paper.paper_url }}" target="_blank" rel="noopener noreferrer" class="proc-open-link">
+                                    <span>View paper</span>
+                                    <svg class="proc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <line x1="7" y1="17" x2="17" y2="7"></line>
+                                        <polyline points="7 7 17 7 17 17"></polyline>
+                                    </svg>
+                                </a>
+                            </div>
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ol>
+
+                <!-- No matches -->
+                <div class="proc-no-results" id="procNoResults" style="display:none;" role="status">
+                    <p class="proc-empty-title">No papers match your current filters</p>
+                    <p class="proc-empty-text">Clear or adjust the sidebar filters to see all papers in this proceedings.</p>
+                    <button type="button" class="proc-ghost-btn" onclick="document.getElementById('procClearFilters').click()">Reset filters</button>
+                </div>
+
+                <!-- Pagination -->
+                <nav class="proc-pagination" id="procPagination" aria-label="Pagination" style="display:none;"></nav>
+            </main>
+        </div>
+
+        {% else %}
+        <div class="proc-empty-box">
+            <h2 class="proc-empty-title">No individual papers listed yet</h2>
+            <p class="proc-empty-text">
+                {% if proceedings.collections %}
+                Use the proceedings portal link above to view the published collection for this conference.
+                {% else %}
+                Individual papers and DOI numbers for this conference will appear here once published.
+                {% endif %}
+            </p>
+            <a href="{{ url_for('publications') }}" class="proc-ghost-btn">Back to all conferences</a>
+        </div>
+        {% endif %}
+
+    </div>
+</div>
+
+<!-- ═══════════════════ STYLES ═══════════════════ -->
+<style>
+.proc-page,
+.proc-page *,
+.proc-page *::before,
+.proc-page *::after {
+    box-sizing: border-box;
+}
+
+.proc-page {
+    --proc-bg: #ffffff;
+    --proc-surface: #ffffff;
+    --proc-subtle: #f6f7f6;
+    --proc-hover: #eceeed;
+    --proc-border: rgba(23, 23, 23, 0.10);
+    --proc-border-strong: rgba(23, 23, 23, 0.22);
+
+    --proc-ink: #171717;
+    --proc-ink-secondary: #525252;
+    --proc-ink-muted: #6e6e6e;
+
+    --proc-accent: #1b5e4a;
+    --proc-accent-hover: #144939;
+    --proc-accent-ink: #175240;
+    --proc-accent-tint: rgba(27, 94, 74, 0.08);
+
+    --proc-font-serif: 'Poppins', Arial, sans-serif;
+    --proc-font-sans: 'Poppins', Arial, sans-serif;
+    --proc-font-mono: 'Poppins', Arial, sans-serif;
+    --proc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+    min-height: calc(100vh - 140px);
+    width: 100%;
+    overflow-x: clip;
+    background-color: var(--proc-bg);
+    color: var(--proc-ink);
+    font-family: var(--proc-font-sans);
+    -webkit-font-smoothing: antialiased;
+}
+
+.proc-shell {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 32px 24px 80px;
+}
+
+.proc-mono {
+    font-family: var(--proc-font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+.proc-icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    display: inline-block;
+}
+
+.proc-dot {
+    color: var(--proc-border-strong);
+    user-select: none;
+}
+
+/* ── Breadcrumb ── */
+.proc-breadcrumb {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 20px;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--proc-ink-muted);
+}
+
+.proc-breadcrumb a {
+    color: var(--proc-accent-ink);
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.proc-breadcrumb a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.proc-crumb-sep {
+    color: var(--proc-border-strong);
+}
+
+/* ── Header ── */
+.proc-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+    padding-bottom: 24px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid var(--proc-border);
+}
+
+.proc-header-main {
+    min-width: 0;
+}
+
+.proc-eyebrow {
+    margin: 0 0 8px;
+    font-family: var(--proc-font-mono);
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--proc-accent-ink);
+}
+
+.proc-title {
+    margin: 0 0 12px;
+    font-family: var(--proc-font-serif);
+    font-size: 28px;
+    line-height: 1.2;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--proc-ink);
+}
+
+.proc-header-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--proc-ink-secondary);
+}
+
+.proc-header-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.proc-ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 12px;
+    font-family: var(--proc-font-sans);
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--proc-ink);
+    background-color: var(--proc-subtle);
+    border: 1px solid var(--proc-border);
+    border-radius: 8px;
+    text-decoration: none;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 150ms var(--proc-ease), border-color 150ms var(--proc-ease);
+}
+
+.proc-ghost-btn:hover {
+    color: var(--proc-ink);
+    background-color: var(--proc-hover);
+    border-color: var(--proc-border-strong);
+    text-decoration: none;
+}
+
+/* ── External Portal Strip ── */
+.proc-portals-strip {
+    margin-bottom: 24px;
+    background-color: var(--proc-subtle);
+    border: 1px solid var(--proc-border);
+    border-left: 3px solid var(--proc-accent);
+    border-radius: 8px;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.proc-portal-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.proc-portal-info {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 20px;
+}
+
+.proc-portal-label {
+    font-family: var(--proc-font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--proc-accent-ink);
+}
+
+.proc-portal-text {
+    color: var(--proc-ink);
+    font-weight: 500;
+}
+
+.proc-portal-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--proc-accent-ink);
+    text-decoration: none;
+}
+
+.proc-portal-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+/* ── Two-Column Layout (IEEE Xplore Style) ── */
+.proc-layout {
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+}
+
+/* Sidebar */
+.proc-sidebar {
+    position: sticky;
+    top: 120px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.proc-sidebar-block {
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--proc-border);
+}
+
+.proc-filter-label {
+    display: block;
+    margin-bottom: 8px;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 500;
+    color: var(--proc-ink);
+}
+
+.proc-search-wrap {
+    position: relative;
+}
+
+.proc-search-icon {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--proc-ink-muted);
+    pointer-events: none;
+}
+
+.proc-input {
+    width: 100%;
+    height: 36px;
+    padding: 0 10px 0 32px;
+    font-family: var(--proc-font-sans);
+    font-size: 13px;
+    color: var(--proc-ink);
+    background-color: var(--proc-surface);
+    border: 1px solid var(--proc-border);
+    border-radius: 8px;
+    transition: border-color 150ms var(--proc-ease);
+}
+
+.proc-input:hover {
+    border-color: var(--proc-border-strong);
+}
+
+.proc-facet {
+    border-bottom: 1px solid var(--proc-border);
+    padding-bottom: 12px;
+}
+
+.proc-facet-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    list-style: none;
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--proc-ink);
+    padding: 4px 0;
+}
+
+.proc-facet-summary::-webkit-details-marker {
+    display: none;
+}
+
+.proc-facet-chevron {
+    color: var(--proc-ink-muted);
+    transition: transform 160ms var(--proc-ease);
+}
+
+.proc-facet[open] .proc-facet-chevron {
+    transform: rotate(180deg);
+}
+
+.proc-facet-list {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.proc-facet-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 2px;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--proc-ink-secondary);
+    cursor: pointer;
+}
+
+.proc-facet-option input[type="checkbox"] {
+    accent-color: var(--proc-accent);
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
+.proc-facet-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.proc-facet-count {
+    font-size: 12px;
+    color: var(--proc-ink-muted);
+}
+
+.proc-clear-btn {
+    width: 100%;
+    height: 34px;
+    font-family: var(--proc-font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--proc-accent-ink);
+    background-color: var(--proc-accent-tint);
+    border: 1px solid rgba(27, 94, 74, 0.22);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+/* ── Main Results Column ── */
+.proc-controls-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 12px 16px;
+    background-color: var(--proc-subtle);
+    border: 1px solid var(--proc-border);
+    border-radius: 8px;
+    margin-bottom: 8px;
+}
+
+.proc-showing {
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--proc-ink-secondary);
+}
+
+.proc-controls-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.proc-inline-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--proc-ink-secondary);
+}
+
+.proc-select {
+    height: 32px;
+    padding: 0 24px 0 8px;
+    font-family: var(--proc-font-sans);
+    font-size: 13px;
+    color: var(--proc-ink);
+    background-color: var(--proc-surface);
+    border: 1px solid var(--proc-border);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+/* ── Results List (IEEE Xplore Bibliographic Rows) ── */
+.proc-results-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.proc-item {
+    padding: 20px 4px;
+    border-bottom: 1px solid var(--proc-border);
+}
+
+.proc-item-title {
+    margin: 0 0 6px;
+    font-family: var(--proc-font-serif);
+    font-size: 17px;
+    line-height: 1.4;
+    font-weight: 600;
+    color: var(--proc-ink);
+}
+
+.proc-item-title a {
+    color: var(--proc-ink);
+    text-decoration: none;
+    transition: color 150ms var(--proc-ease);
+}
+
+.proc-item-title a:hover {
+    color: var(--proc-accent-ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.proc-item-authors {
+    margin: 0 0 6px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--proc-ink-secondary);
+}
+
+.proc-author {
+    color: var(--proc-ink);
+}
+
+.proc-author-semi {
+    color: var(--proc-ink-muted);
+}
+
+.proc-item-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--proc-ink-muted);
+    margin-bottom: 12px;
+}
+
+.proc-item-meta strong {
+    font-weight: 500;
+    color: var(--proc-ink-secondary);
+}
+
+.proc-meta-sep {
+    margin-left: -4px;
+    margin-right: 2px;
+}
+
+/* ── Abstract Dropdown & DOI Bar ── */
+.proc-item-bar {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.proc-item-bar-left {
+    flex: 1;
+    min-width: 200px;
+}
+
+.proc-abstract {
+    margin: 0;
+}
+
+.proc-abstract-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--proc-ink);
+    padding: 4px 10px 4px 6px;
+    background-color: var(--proc-subtle);
+    border: 1px solid var(--proc-border);
+    border-radius: 6px;
+    transition: background-color 150ms var(--proc-ease), border-color 150ms var(--proc-ease);
+}
+
+.proc-abstract-trigger::-webkit-details-marker {
+    display: none;
+}
+
+.proc-abstract-trigger:hover {
+    background-color: var(--proc-hover);
+    border-color: var(--proc-border-strong);
+}
+
+.proc-abstract-chevron {
+    color: var(--proc-ink-muted);
+    transition: transform 160ms var(--proc-ease);
+}
+
+.proc-abstract[open] .proc-abstract-chevron {
+    transform: rotate(90deg);
+}
+
+.proc-abstract-content {
+    margin-top: 12px;
+    padding: 12px 16px;
+    background-color: var(--proc-subtle);
+    border-left: 2px solid var(--proc-accent);
+    border-radius: 0 8px 8px 0;
+    font-size: 14px;
+    line-height: 22px;
+    color: var(--proc-ink-secondary);
+    max-width: 72ch;
+}
+
+.proc-abstract-content p {
+    margin: 0 0 8px;
+}
+
+.proc-abstract-content p:last-child {
+    margin-bottom: 0;
+}
+
+.proc-abstract-affils {
+    font-size: 13px;
+    color: var(--proc-ink-muted);
+}
+
+.proc-abstract-affils strong {
+    color: var(--proc-ink-secondary);
+    font-weight: 500;
+}
+
+.proc-keywords {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.proc-keyword {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--proc-ink-secondary);
+    background-color: var(--proc-surface);
+    border: 1px solid var(--proc-border);
+    border-radius: 4px;
+    padding: 2px 8px;
+}
+
+.proc-no-abstract {
+    font-size: 12px;
+    color: var(--proc-ink-muted);
+}
+
+.proc-item-bar-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.proc-doi-wrap {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.proc-doi-tag {
+    font-family: var(--proc-font-mono);
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--proc-ink-muted);
+    background-color: var(--proc-subtle);
+    border: 1px solid var(--proc-border);
+    border-radius: 4px;
+    padding: 2px 6px;
+}
+
+.proc-doi-link {
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--proc-accent-ink);
+    text-decoration: none;
+    word-break: break-all;
+}
+
+.proc-doi-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.proc-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 8px;
+    font-family: var(--proc-font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--proc-ink-secondary);
+    background-color: var(--proc-surface);
+    border: 1px solid var(--proc-border);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background-color 150ms var(--proc-ease), border-color 150ms var(--proc-ease), color 150ms var(--proc-ease);
+}
+
+.proc-copy-btn:hover {
+    color: var(--proc-ink);
+    background-color: var(--proc-subtle);
+    border-color: var(--proc-border-strong);
+}
+
+.proc-copy-btn.is-copied {
+    color: var(--proc-accent-ink);
+    background-color: var(--proc-accent-tint);
+    border-color: rgba(27, 94, 74, 0.28);
+}
+
+.proc-copy-icon {
+    width: 14px;
+    height: 14px;
+}
+
+.proc-open-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 500;
+    color: #ffffff;
+    background-color: var(--proc-accent);
+    border-radius: 6px;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 150ms var(--proc-ease);
+}
+
+.proc-open-link:hover {
+    color: #ffffff;
+    background-color: var(--proc-accent-hover);
+    text-decoration: none;
+}
+
+/* ── Pagination ── */
+.proc-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 24px;
+}
+
+.proc-page-btn {
+    min-width: 34px;
+    height: 34px;
+    padding: 0 10px;
+    font-family: var(--proc-font-mono);
+    font-size: 13px;
+    color: var(--proc-ink);
+    background-color: var(--proc-surface);
+    border: 1px solid var(--proc-border);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.proc-page-btn.is-active {
+    color: #ffffff;
+    background-color: var(--proc-accent);
+    border-color: var(--proc-accent);
+}
+
+.proc-page-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* ── Empty States ── */
+.proc-no-results,
+.proc-empty-box {
+    text-align: center;
+    padding: 48px 24px;
+    border: 1px solid var(--proc-border);
+    border-radius: 12px;
+    margin-top: 16px;
+}
+
+.proc-empty-title {
+    margin: 0 0 8px;
+    font-family: var(--proc-font-serif);
+    font-size: 22px;
+    font-weight: 400;
+    color: var(--proc-ink);
+}
+
+.proc-empty-text {
+    margin: 0 auto 20px;
+    font-size: 14px;
+    line-height: 22px;
+    color: var(--proc-ink-secondary);
+    max-width: 34rem;
+}
+
+/* Focus rings */
+.proc-page a:focus-visible,
+.proc-page button:focus-visible,
+.proc-page input:focus-visible,
+.proc-page select:focus-visible,
+.proc-page summary:focus-visible {
+    outline: 2px solid var(--proc-accent);
+    outline-offset: 2px;
+}
+
+/* ── Responsive ── */
+@media (max-width: 900px) {
+    .proc-layout {
+        grid-template-columns: 1fr;
+        gap: 24px;
+    }
+
+    .proc-sidebar {
+        position: static;
+        padding: 16px;
+        background-color: var(--proc-subtle);
+        border: 1px solid var(--proc-border);
+        border-radius: 10px;
+    }
+}
+
+@media (max-width: 640px) {
+    .proc-shell {
+        padding: 24px 16px 64px;
+    }
+
+    .proc-header {
+        flex-direction: column;
+        gap: 16px;
+    }
+
+    .proc-title {
+        font-size: 26px;
+    }
+
+    .proc-item-bar {
+        flex-direction: column;
+    }
+
+    .proc-item-bar-right {
+        width: 100%;
+        justify-content: space-between;
+    }
+}
+</style>
+
+<!-- ═══════════════════ SCRIPTS ═══════════════════ -->
+<script>
+function copyPersistentLink(btn) {
+    const url = window.location.href;
+    const done = function () {
+        const span = btn.querySelector('span');
+        if (span) {
+            span.textContent = 'Link copied';
+            clearTimeout(btn._t);
+            btn._t = setTimeout(function () { span.textContent = 'Copy persistent link'; }, 1600);
+        }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(done).catch(done);
+    } else {
+        done();
+    }
+}
+
+function copyPaperDoi(btn) {
+    const doi = btn.getAttribute('data-doi') || '';
+    if (!doi) return;
+    const done = function () {
+        const span = btn.querySelector('span');
+        btn.classList.add('is-copied');
+        if (span) {
+            span.textContent = 'Copied';
+            clearTimeout(btn._t);
+            btn._t = setTimeout(function () {
+                span.textContent = 'Copy';
+                btn.classList.remove('is-copied');
+            }, 1600);
+        }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(doi).then(done).catch(done);
+    } else {
+        const ta = document.createElement('textarea');
+        ta.value = doi;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        done();
+    }
+}
+
+(function () {
+    const listEl = document.getElementById('procResultsList');
+    if (!listEl) return;
+
+    const searchInput = document.getElementById('procSearch');
+    const sortSelect = document.getElementById('procSort');
+    const perPageSelect = document.getElementById('procPerPage');
+    const showingEl = document.getElementById('procShowingText');
+    const noResultsEl = document.getElementById('procNoResults');
+    const clearBtn = document.getElementById('procClearFilters');
+    const paginationEl = document.getElementById('procPagination');
+
+    const allItems = Array.from(listEl.querySelectorAll('.proc-item'));
+    let currentPage = 1;
+
+    function getChecked(selector) {
+        return Array.from(document.querySelectorAll(selector + ':checked')).map(function (cb) {
+            return cb.value;
+        });
+    }
+
+    function render(resetPage) {
+        if (resetPage) currentPage = 1;
+
+        const q = searchInput ? searchInput.value.trim().toLowerCase() : '';
+        const authors = getChecked('.facet-author');
+        const affils = getChecked('.facet-affil');
+        const areas = getChecked('.facet-area');
+        const hasFilters = Boolean(q || authors.length || affils.length || areas.length);
+
+        if (clearBtn) clearBtn.style.display = hasFilters ? 'block' : 'none';
+
+        const matched = allItems.filter(function (el) {
+            if (q && !(el.dataset.search || '').includes(q)) return false;
+            if (authors.length) {
+                const list = (el.dataset.authors || '').split('||');
+                if (!authors.some(function (a) { return list.indexOf(a) >= 0; })) return false;
+            }
+            if (affils.length) {
+                const list = (el.dataset.affils || '').split('||');
+                if (!affils.some(function (a) { return list.indexOf(a) >= 0; })) return false;
+            }
+            if (areas.length) {
+                if (areas.indexOf(el.dataset.area || '') < 0) return false;
+            }
+            return true;
+        });
+
+        const sortMode = sortSelect ? sortSelect.value : 'sequence';
+        matched.sort(function (a, b) {
+            if (sortMode === 'title_asc') return (a.dataset.title || '').localeCompare(b.dataset.title || '');
+            if (sortMode === 'title_desc') return (b.dataset.title || '').localeCompare(a.dataset.title || '');
+            return parseInt(a.dataset.seq || '0', 10) - parseInt(b.dataset.seq || '0', 10);
+        });
+
+        // Re-order DOM
+        matched.forEach(function (el) { listEl.appendChild(el); });
+
+        const perPage = parseInt(perPageSelect ? perPageSelect.value : '25', 10) || 25;
+        const total = matched.length;
+        const totalPages = Math.max(1, Math.ceil(total / perPage));
+        if (currentPage > totalPages) currentPage = totalPages;
+
+        const startIdx = (currentPage - 1) * perPage;
+        const endIdx = Math.min(total, startIdx + perPage);
+
+        allItems.forEach(function (el) { el.style.display = 'none'; });
+        for (let i = startIdx; i < endIdx; i++) {
+            matched[i].style.display = '';
+        }
+
+        if (showingEl) {
+            if (total === 0) {
+                showingEl.innerHTML = 'Showing <span class="proc-mono">0</span> results';
+            } else {
+                showingEl.innerHTML = 'Showing <span class="proc-mono">' + (startIdx + 1) + '–' + endIdx + '</span> of <span class="proc-mono">' + total + '</span>';
+            }
+        }
+        if (noResultsEl) {
+            noResultsEl.style.display = total === 0 ? 'block' : 'none';
+        }
+
+        if (paginationEl) {
+            if (totalPages <= 1) {
+                paginationEl.style.display = 'none';
+                paginationEl.innerHTML = '';
+            } else {
+                paginationEl.style.display = 'flex';
+                paginationEl.innerHTML = '';
+                for (let p = 1; p <= totalPages; p++) {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = 'proc-page-btn' + (p === currentPage ? ' is-active' : '');
+                    b.textContent = String(p);
+                    b.addEventListener('click', (function (pageNum) {
+                        return function () {
+                            currentPage = pageNum;
+                            render(false);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        };
+                    })(p));
+                    paginationEl.appendChild(b);
+                }
+            }
+        }
+    }
+
+    if (searchInput) searchInput.addEventListener('input', function () { render(true); });
+    if (sortSelect) sortSelect.addEventListener('change', function () { render(true); });
+    if (perPageSelect) perPageSelect.addEventListener('change', function () { render(true); });
+    document.querySelectorAll('.facet-author, .facet-affil, .facet-area').forEach(function (cb) {
+        cb.addEventListener('change', function () { render(true); });
+    });
+    if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+            if (searchInput) searchInput.value = '';
+            document.querySelectorAll('.facet-author, .facet-affil, .facet-area').forEach(function (cb) {
+                cb.checked = false;
+            });
+            render(true);
+        });
+    }
+
+    render(true);
+})();
+</script>
+{% endblock %}

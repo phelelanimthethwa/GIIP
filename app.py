@@ -16076,9 +16076,16 @@ def _get_publications_list():
         return []
 
 
+def _extract_start_page_num(pages_str):
+    """Extract first numeric page from strings like '1 - 8' or 'pp. 12-24' for Sequence sorting."""
+    import re
+    m = re.search(r'\d+', str(pages_str or ''))
+    return int(m.group(0)) if m else 999999
+
+
 @app.route('/publications')
 def publications():
-    """Public-facing publications listing page (published papers with DOIs + external collections)."""
+    """Public-facing publications directory: table of conferences linking to each conference's proceedings."""
     from werkzeug.exceptions import HTTPException
     try:
         # Respect admin visibility toggle (default visible)
@@ -16086,44 +16093,194 @@ def publications():
         if visible is False:
             from flask import abort
             abort(404)
+
         pubs = _get_publications_list()
         published_papers, papers_by_conf = _get_all_published_papers(include_admin_fields=False)
         conferences = get_all_conferences() or {}
 
-        # Build conference groups for easy browsing/filtering
-        conference_groups = []
-        for cid, plist in papers_by_conf.items():
-            conf_info = (conferences.get(cid) or {}).get('basic_info', {})
-            conf_name = conf_info.get('name') or (plist[0].get('conference_name') if plist else cid)
-            conf_year = str(conf_info.get('year') or (plist[0].get('year') if plist else '') or '')
-            conference_groups.append({
+        # Group external collections by conference_id (plus any unlinked ones)
+        collections_by_conf = {}
+        unlinked_collections = []
+        for pub in pubs:
+            cid = (pub.get('conference_id') or '').strip()
+            if cid:
+                collections_by_conf.setdefault(cid, []).append(pub)
+            else:
+                unlinked_collections.append(pub)
+
+        # Build unified table rows for all conferences with published papers or proceedings collections
+        all_conf_ids = set(papers_by_conf.keys()) | set(collections_by_conf.keys())
+        conference_rows = []
+        years_set = set()
+
+        for cid in all_conf_ids:
+            plist = papers_by_conf.get(cid, [])
+            clist = collections_by_conf.get(cid, [])
+            conf_obj = conferences.get(cid) or {}
+            conf_info = conf_obj.get('basic_info', {}) if isinstance(conf_obj, dict) else {}
+
+            conf_name = (
+                conf_info.get('name')
+                or (plist[0].get('conference_name') if plist else '')
+                or (clist[0].get('conference_name') if clist else '')
+                or cid
+            )
+            conf_year = str(
+                conf_info.get('year')
+                or (plist[0].get('year') if plist else '')
+                or (clist[0].get('year') if clist else '')
+                or ''
+            ).strip()
+            if conf_year:
+                years_set.add(conf_year)
+
+            conference_rows.append({
                 'conference_id': cid,
                 'conference_name': conf_name,
+                'conference_code': (conf_obj.get('conference_code') or '') if isinstance(conf_obj, dict) else '',
                 'year': conf_year,
-                'papers': plist,
-                'count': len(plist),
+                'start_date': conf_info.get('start_date') or '',
+                'end_date': conf_info.get('end_date') or '',
+                'location': conf_info.get('location') or '',
+                'paper_count': len(plist),
+                'collections': clist,
+                'external_url': (clist[0].get('external_url') if clist else ''),
+                'search_blob': ' '.join([
+                    conf_name,
+                    conf_year,
+                    conf_info.get('location') or '',
+                    (conf_obj.get('conference_code') or '') if isinstance(conf_obj, dict) else '',
+                    ' '.join(p.get('title', '') + ' ' + p.get('doi', '') + ' ' + p.get('authors_display', '') for p in plist),
+                ]).lower(),
             })
-        conference_groups.sort(key=lambda g: (g['year'], g['conference_name']), reverse=True)
 
-        selected_conference = request.args.get('conference', '').strip()
+        conference_rows.sort(key=lambda r: (r['year'], r['conference_name']), reverse=True)
+        available_years = sorted(years_set, reverse=True)
+
         site_design = get_site_design()
-        return render_template('user/publications.html',
-                               publications=pubs,
-                               published_papers=published_papers,
-                               conference_groups=conference_groups,
-                               selected_conference=selected_conference,
-                               site_design=site_design)
+        return render_template(
+            'user/publications.html',
+            conference_rows=conference_rows,
+            available_years=available_years,
+            total_papers=len(published_papers),
+            total_conferences=len(conference_rows),
+            unlinked_collections=unlinked_collections,
+            site_design=site_design,
+        )
     except HTTPException:
         raise
     except Exception as e:
         print(f'Error loading publications page: {e}')
         flash('Unable to load publications at this time.', 'error')
-        return render_template('user/publications.html',
-                               publications=[],
-                               published_papers=[],
-                               conference_groups=[],
-                               selected_conference='',
-                               site_design=get_site_design())
+        return render_template(
+            'user/publications.html',
+            conference_rows=[],
+            available_years=[],
+            total_papers=0,
+            total_conferences=0,
+            unlinked_collections=[],
+            site_design=get_site_design(),
+        )
+
+
+@app.route('/publications/<conference_id>')
+def conference_publications(conference_id):
+    """Public-facing proceedings page for a single conference (IEEE Xplore-style paper listing with DOI & Abstract dropdown)."""
+    from werkzeug.exceptions import HTTPException
+    try:
+        visible = db.reference('publications_settings/visible').get()
+        if visible is False:
+            from flask import abort
+            abort(404)
+
+        conference = get_conference_data(conference_id)
+        papers = _get_published_papers_for_conference(conference_id, include_admin_fields=False)
+        all_collections = _get_publications_list()
+        conference_collections = [
+            c for c in all_collections if (c.get('conference_id') or '').strip() == conference_id
+        ]
+
+        if not conference and not papers and not conference_collections:
+            from flask import abort
+            abort(404)
+
+        conf_info = (conference or {}).get('basic_info', {}) if isinstance(conference, dict) else {}
+        conf_name = (
+            conf_info.get('name')
+            or (papers[0].get('conference_name') if papers else '')
+            or (conference_collections[0].get('conference_name') if conference_collections else '')
+            or conference_id
+        )
+        conf_year = str(
+            conf_info.get('year')
+            or (papers[0].get('year') if papers else '')
+            or (conference_collections[0].get('year') if conference_collections else '')
+            or ''
+        ).strip()
+
+        # Enrich papers with sequence/page sort index and collect sidebar facets
+        author_counts = {}
+        affil_counts = {}
+        area_counts = {}
+        for idx, p in enumerate(papers):
+            p['_page_sort'] = _extract_start_page_num(p.get('pages', ''))
+            p['_seq'] = idx
+            p_authors = p.get('authors') or []
+            author_names = []
+            affil_names = []
+            for a in p_authors:
+                if isinstance(a, dict):
+                    name = (a.get('name') or '').strip()
+                    inst = (a.get('institution') or '').strip()
+                else:
+                    name = str(a).strip()
+                    inst = ''
+                if name:
+                    author_names.append(name)
+                    author_counts[name] = author_counts.get(name, 0) + 1
+                if inst:
+                    affil_names.append(inst)
+                    affil_counts[inst] = affil_counts.get(inst, 0) + 1
+            p['_author_names'] = author_names
+            p['_affil_names'] = affil_names
+            area = (p.get('research_area') or '').strip()
+            if area:
+                area_counts[area] = area_counts.get(area, 0) + 1
+
+        # Default sort: Sequence (by page number if provided, then created order)
+        papers.sort(key=lambda p: (p['_page_sort'], p['_seq']))
+
+        author_facets = sorted(author_counts.items(), key=lambda x: (-x[1], x[0].lower()))
+        affiliation_facets = sorted(affil_counts.items(), key=lambda x: (-x[1], x[0].lower()))
+        area_facets = sorted(area_counts.items(), key=lambda x: (-x[1], x[0].lower()))
+
+        proceedings_meta = {
+            'conference_id': conference_id,
+            'name': conf_name,
+            'year': conf_year,
+            'start_date': conf_info.get('start_date') or '',
+            'end_date': conf_info.get('end_date') or '',
+            'location': conf_info.get('location') or '',
+            'conference_code': (conference or {}).get('conference_code') or '',
+            'has_conference_page': bool(conference),
+            'collections': conference_collections,
+        }
+
+        return render_template(
+            'user/conference_publications.html',
+            proceedings=proceedings_meta,
+            papers=papers,
+            author_facets=author_facets,
+            affiliation_facets=affiliation_facets,
+            area_facets=area_facets,
+            site_design=get_site_design(),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f'Error loading conference publications ({conference_id}): {e}')
+        flash('Unable to load conference proceedings at this time.', 'error')
+        return redirect(url_for('publications'))
 
 
 def _require_admin(fn):
