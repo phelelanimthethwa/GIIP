@@ -9018,14 +9018,24 @@ def delete_gallery_image(conference_id, image_id):
         if not image_data:
             return jsonify({'success': False, 'error': 'Image not found'}), 404
 
-        # Delete from Firebase Storage
-        try:
-            bucket = storage.bucket()
-            blob = bucket.blob(f"gallery/{conference_id}/{image_data['filename']}")
-            blob.delete()
-        except Exception as e:
-            print(f"Error deleting from storage: {e}")
-            # Continue anyway to clean up database
+        # Only delete from Firebase Storage if no featured attendee still references this URL
+        image_url = image_data.get('url')
+        referenced_by_attendee = False
+        if image_url:
+            attendees_data = db.reference(f'conferences/{conference_id}/gallery_attendees').get() or {}
+            for att in attendees_data.values():
+                if isinstance(att, dict) and att.get('photo_url') == image_url:
+                    referenced_by_attendee = True
+                    break
+
+        if not referenced_by_attendee:
+            try:
+                bucket = storage.bucket()
+                blob = bucket.blob(f"gallery/{conference_id}/{image_data['filename']}")
+                blob.delete()
+            except Exception as e:
+                print(f"Error deleting from storage: {e}")
+                # Continue anyway to clean up database
 
         # Delete from database
         image_ref.delete()
@@ -9753,16 +9763,25 @@ def manage_attendee_gallery(conference_id):
                 user_info['registration_data'] = reg_data
                 enhanced_registrations[reg_id] = user_info
 
-        # Enhance featured attendees with user info
+        # Enhance featured attendees with user info (including standalone/manually added profiles)
         enhanced_featured = {}
         for attendee_id, attendee_data in featured_attendees.items():
+            if not isinstance(attendee_data, dict):
+                continue
             user_id = attendee_data.get('user_id')
             if user_id and user_id in users:
                 user_info = users[user_id].copy()
+                # Preserve gallery-specific overrides (name, bio, photo_url, etc.)
+                for key, val in attendee_data.items():
+                    if val not in (None, ''):
+                        user_info[key] = val
                 user_info['user_id'] = user_id  # Explicitly add user_id
-                user_info['gallery_attendee_id'] = attendee_id
-                user_info['gallery_data'] = attendee_data
-                enhanced_featured[attendee_id] = user_info
+            else:
+                user_info = attendee_data.copy()
+                user_info.setdefault('user_id', '')
+            user_info['gallery_attendee_id'] = attendee_id
+            user_info['gallery_data'] = attendee_data
+            enhanced_featured[attendee_id] = user_info
 
         return render_template('admin/conference_galleries_attendees.html',
                              conference=conference,
@@ -9854,7 +9873,7 @@ def create_gallery_profile(conference_id):
         city = request.form.get('city', '').strip()
         bio = request.form.get('bio', '').strip()
         website = request.form.get('website', '').strip()
-        also_add_to_photos = request.form.get('add_to_photos', 'true').lower() in ('true', '1', 'on', 'yes')
+        also_add_to_photos = request.form.get('add_to_photos', 'false').lower() in ('true', '1', 'on', 'yes')
 
         photo_url = ''
         file = request.files.get('photo')
@@ -9862,27 +9881,35 @@ def create_gallery_profile(conference_id):
             if not allowed_image_file(file.filename):
                 return jsonify({'success': False, 'error': 'Invalid image file type. Allowed: png, jpg, jpeg, gif, webp'}), 400
 
-            filename = secure_filename(f"attendee_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{file.filename}")
-            file_path = f"gallery/{conference_id}/{filename}"
-            file_size = len(file.read())
-            file.seek(0)
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            filename = secure_filename(f"attendee_{timestamp}_{file.filename}")
+            file_bytes = file.read()
+            file_size = len(file_bytes)
+            content_type = file.content_type or 'image/jpeg'
 
+            # Store attendee portrait under dedicated attendees/ prefix so deleting conference photos never breaks avatars
+            attendee_blob_path = f"attendees/{conference_id}/{filename}"
             bucket = storage.bucket()
-            blob = bucket.blob(file_path)
-            blob.upload_from_file(file, content_type=file.content_type)
-            blob.make_public()
-            photo_url = blob.public_url
+            attendee_blob = bucket.blob(attendee_blob_path)
+            attendee_blob.upload_from_string(file_bytes, content_type=content_type)
+            attendee_blob.make_public()
+            photo_url = attendee_blob.public_url
 
             if also_add_to_photos:
+                gallery_filename = secure_filename(f"{conference_id}_{timestamp}_{file.filename}")
+                gallery_blob_path = f"gallery/{conference_id}/{gallery_filename}"
+                gallery_blob = bucket.blob(gallery_blob_path)
+                gallery_blob.upload_from_string(file_bytes, content_type=content_type)
+                gallery_blob.make_public()
                 photo_entry = {
-                    'filename': filename,
+                    'filename': gallery_filename,
                     'original_name': f"{full_name} - Profile Photograph",
-                    'url': photo_url,
+                    'url': gallery_blob.public_url,
                     'uploaded_by': current_user.email,
                     'uploaded_at': datetime.now().isoformat(),
                     'conference_id': conference_id,
                     'file_size': file_size,
-                    'content_type': file.content_type
+                    'content_type': content_type
                 }
                 gallery_ref = db.reference(f'conferences/{conference_id}/gallery')
                 gallery_ref.push(photo_entry)
@@ -9978,8 +10005,7 @@ def edit_attendee_info(conference_id, attendee_id):
             if file and file.filename != '':
                 if allowed_image_file(file.filename):
                     filename = secure_filename(f"attendee_{attendee_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{file.filename}")
-                    file_path = f"gallery/{conference_id}/{filename}"
-                    file_size = len(file.read())
+                    file_path = f"attendees/{conference_id}/{filename}"
                     file.seek(0)
 
                     bucket = storage.bucket()
@@ -9987,21 +10013,6 @@ def edit_attendee_info(conference_id, attendee_id):
                     blob.upload_from_file(file, content_type=file.content_type)
                     blob.make_public()
                     updated_data['photo_url'] = blob.public_url
-
-                    try:
-                        gallery_ref = db.reference(f'conferences/{conference_id}/gallery')
-                        gallery_ref.push({
-                            'filename': filename,
-                            'original_name': f"{updated_data.get('full_name', 'Attendee')} - Profile Photograph",
-                            'url': blob.public_url,
-                            'uploaded_by': current_user.email,
-                            'uploaded_at': datetime.now().isoformat(),
-                            'conference_id': conference_id,
-                            'file_size': file_size,
-                            'content_type': file.content_type
-                        })
-                    except Exception as ge:
-                        print(f"Warning: could not add to photo gallery: {ge}")
             elif request.form.get('remove_photo') == 'true':
                 updated_data['photo_url'] = ''
 
@@ -10041,10 +10052,9 @@ def upload_attendee_photo(conference_id, attendee_id):
             user_id = attendee_data.get('user_id')
             identifier = user_id if user_id else attendee_id
 
-            # Generate unique filename for attendee photo
+            # Generate unique filename for attendee photo under dedicated attendees/ folder
             filename = secure_filename(f"attendee_{identifier}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{file.filename}")
-            file_path = f"gallery/{conference_id}/{filename}"
-            file_size = len(file.read())
+            file_path = f"attendees/{conference_id}/{filename}"
             file.seek(0)
 
             # Upload to Firebase Storage
@@ -10065,22 +10075,6 @@ def upload_attendee_photo(conference_id, attendee_id):
                 'photo_updated_by': current_user.email,
                 'photo_updated_at': datetime.now().isoformat()
             })
-
-            # Also push to conference photographs stream
-            try:
-                gallery_ref = db.reference(f'conferences/{conference_id}/gallery')
-                gallery_ref.push({
-                    'filename': filename,
-                    'original_name': f"{attendee_data.get('full_name', 'Attendee')} - Profile Photograph",
-                    'url': photo_url,
-                    'uploaded_by': current_user.email,
-                    'uploaded_at': datetime.now().isoformat(),
-                    'conference_id': conference_id,
-                    'file_size': file_size,
-                    'content_type': file.content_type
-                })
-            except Exception as ge:
-                print(f"Warning: could not add to photo gallery: {ge}")
 
             # Also update the user's profile photo if they exist as a registered user
             if user_id:

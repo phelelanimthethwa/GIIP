@@ -273,7 +273,10 @@
                             <div class="cg-attendee-top">
                                 <div class="cg-attendee-avatar">
                                     {% if attendee.photo_url %}
-                                    <img src="{{ attendee.photo_url }}" alt="{{ attendee.full_name }}" class="avatar-img" loading="lazy">
+                                    <img src="{{ attendee.photo_url }}" alt="{{ attendee.full_name }}" class="avatar-img" loading="lazy" onerror="this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex';">
+                                    <div class="avatar-placeholder" aria-hidden="true" style="display: none;">
+                                        {{ (attendee.full_name or 'A')[:1]|upper }}
+                                    </div>
                                     {% else %}
                                     <div class="avatar-placeholder" aria-hidden="true">
                                         {{ (attendee.full_name or 'A')[:1]|upper }}
